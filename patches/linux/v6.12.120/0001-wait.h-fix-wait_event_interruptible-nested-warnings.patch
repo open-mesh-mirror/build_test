@@ -5,7 +5,7 @@ Subject: wait.h: fix wait_event_interruptible() nested warnings
 Signed-off-by: Simon Wunderlich <sw@simonwunderlich.de>
 
 diff --git a/include/linux/wait.h b/include/linux/wait.h
-index 2b322a9b88a2bd122d30e70a3d6eaa12c5cec244..32e576a4307f060f9a5af5b376fefa0f355a7da9 100644
+index 10e46d5c3178495722f5ebb41c33d3d69d789443..d93d9de85084ce48719a16d1bbcb2769b1a760e8 100644
 --- a/include/linux/wait.h
 +++ b/include/linux/wait.h
 @@ -320,6 +320,13 @@ extern void init_wait_entry(struct wait_queue_entry *wq_entry, int flags);

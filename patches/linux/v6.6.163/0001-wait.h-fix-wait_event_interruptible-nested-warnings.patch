@@ -5,10 +5,10 @@ Subject: wait.h: fix wait_event_interruptible() nested warnings
 Signed-off-by: Simon Wunderlich <sw@simonwunderlich.de>
 
 diff --git a/include/linux/wait.h b/include/linux/wait.h
-index 58cfbf81447cc10373cf8a90baf84a5ce2592098..b9997a68dd3bb966b63102a719998cb887059cfa 100644
+index 9e158e13ed9ecd00a667f979a42a1a1c5e2b62ac..8b6407c90564c90fcff15dfef3c61b03abfa2d06 100644
 --- a/include/linux/wait.h
 +++ b/include/linux/wait.h
-@@ -320,6 +320,13 @@ extern void init_wait_entry(struct wait_queue_entry *wq_entry, int flags);
+@@ -324,6 +324,13 @@ extern void init_wait_entry(struct wait_queue_entry *wq_entry, int flags);
  	finish_wait(&wq_head, &__wq_entry);					\
  __out:	__ret;									\
  })
@@ -22,7 +22,7 @@ index 58cfbf81447cc10373cf8a90baf84a5ce2592098..b9997a68dd3bb966b63102a719998cb8
  
  #define __wait_event(wq_head, condition)					\
  	(void)___wait_event(wq_head, condition, TASK_UNINTERRUPTIBLE, 0, 0,	\
-@@ -495,17 +502,17 @@ do {										\
+@@ -499,17 +506,17 @@ do {										\
   */
  #define wait_event_interruptible(wq_head, condition)				\
  ({										\
@@ -45,7 +45,7 @@ index 58cfbf81447cc10373cf8a90baf84a5ce2592098..b9997a68dd3bb966b63102a719998cb8
  
  /**
   * wait_event_interruptible_timeout - sleep until a condition gets true or a timeout elapses
-@@ -529,12 +536,12 @@ do {										\
+@@ -533,12 +540,12 @@ do {										\
   */
  #define wait_event_interruptible_timeout(wq_head, condition, timeout)		\
  ({										\
