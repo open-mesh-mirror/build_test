@@ -93,13 +93,13 @@ def check_combound_statement(line, pos):
         return False
 
     # check if this position is actually possible
-    if expected_post < 0 or expected_post > len(line):
+    if expected_post < 0 or expected_post >= len(line):
         return False
 
     if line[expected_post] == expected:
         return True
     else:
-        False
+        return False
 
 
 def main():
