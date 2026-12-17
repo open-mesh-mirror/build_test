@@ -5,6 +5,7 @@ LINUX_REPOSITORY=${LINUX_REPOSITORY:="git+ssh://git@git.open-mesh.org/batadv.git
 MAKE_AMD64=${MAKE_AMD64:=1}
 CONFIG_WARNINGS="$(pwd)/config-warnings.txt"
 . linux-versions
+. testhelpers/linux_patches.sh
 
 if mountpoint -q -- "linux-build"; then
 	echo "Please umount linux-build before running this script"
@@ -257,27 +258,6 @@ prepare_smatch()
 	git -C "${outpath}" reset --hard 5e13a0ee549b29edc4fd5b92579a49acf9194b63
 	git -C "${outpath}" am ../../patches/smatch/0001-smatch-disable-verbose-check_unused_ret.patch
 	CFLAGS="-march=native -O3" make -C "${outpath}"
-}
-
-# sort kernel versions, -rcX before the release
-sort_versions()
-{
-	sed 's/-rc/~rc/' | sort -V | sed 's/~rc/-rc/'
-}
-
-# Print the patch directory for a version: its own one, otherwise the one of
-# the closest older version
-patch_dir()
-{
-	version="$1"
-	patchdir=""
-
-	for dir in $( (cd patches/linux && printf '%s\n' *; echo "${version}") | sort_versions | uniq); do
-		[ -d "patches/linux/${dir}" ] && patchdir="${dir}"
-		[ "${dir}" = "${version}" ] && break
-	done
-
-	echo "${patchdir}"
 }
 
 prepare_linux_headers()
