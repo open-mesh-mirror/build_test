@@ -575,7 +575,6 @@ testbranch()
 		test_comments "${branch}"
 
 		if [ "$branch" != "${SUBMIT_NET_BRANCH}" ]; then
-			# TODO enable checkpatch again when less noisy
 			test_checkpatch "${branch}"
 
 			test_kerneldoc "${branch}"
