@@ -17,8 +17,10 @@ MAX_BUILDTIME_PER_BRANCH=${MAX_BUILDTIME_PER_BRANCH:=725328000}
 
 . linux-versions
 
-DEFAULT_TMPNAME="$(mktemp -d -p. -u)"
-TMPNAME=${TMPNAME:=${DEFAULT_TMPNAME}}
+# must stay relative: it is also used as git archive prefix
+WORKDIR="$(mktemp -d -p .)" || exit 1
+trap 'rm -rf "${WORKDIR}"' EXIT
+TMPNAME=${TMPNAME:="${WORKDIR}/tree"}
 
 SPARSE="$(pwd)/linux-build/sparse/sparse"
 SMATCH="$(pwd)/linux-build/smatch/smatch"
