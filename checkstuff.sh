@@ -17,8 +17,7 @@ MAX_BUILDTIME_PER_BRANCH=${MAX_BUILDTIME_PER_BRANCH:=725328000}
 
 . linux-versions
 
-# must stay relative: it is also used as git archive prefix
-WORKDIR="$(mktemp -d -p .)" || exit 1
+WORKDIR="$(mktemp -d -p "$(pwd)")" || exit 1
 trap 'rm -rf "${WORKDIR}"' EXIT
 TMPNAME=${TMPNAME:="${WORKDIR}/tree"}
 
@@ -356,12 +355,12 @@ compare_upstream_extract()
 	rm -rf "${TMPNAME}"
 	mkdir "${TMPNAME}"
 
-	git archive --remote="${REMOTE}" --format=tar --prefix="${TMPNAME}/batadv/" "$branch" -- net/batman-adv/ Documentation/networking/batman-adv.rst | tar x
-	git archive --remote="linux-next/.git/" --format=tar --prefix="${TMPNAME}/upstream/" "${upstream_rev}" -- net/batman-adv/ Documentation/networking/batman-adv.rst | tar x
+	git archive --remote="${REMOTE}" --format=tar --prefix="batadv/" "$branch" -- net/batman-adv/ Documentation/networking/batman-adv.rst | tar -x -C "${TMPNAME}"
+	git archive --remote="linux-next/.git/" --format=tar --prefix="upstream/" "${upstream_rev}" -- net/batman-adv/ Documentation/networking/batman-adv.rst | tar -x -C "${TMPNAME}"
 
 	# compare against stripped down MAINTAINERS when available
-	git archive --remote="${REMOTE}" --format=tar --prefix="${TMPNAME}/batadv/" "$branch" -- MAINTAINERS | tar x
-	git archive --remote="linux-next/.git/" --format=tar --prefix="${TMPNAME}/upstream/" "${upstream_rev}" -- MAINTAINERS | tar x
+	git archive --remote="${REMOTE}" --format=tar --prefix="batadv/" "$branch" -- MAINTAINERS | tar -x -C "${TMPNAME}"
+	git archive --remote="linux-next/.git/" --format=tar --prefix="upstream/" "${upstream_rev}" -- MAINTAINERS | tar -x -C "${TMPNAME}"
 	if [ -r "${TMPNAME}/batadv/MAINTAINERS" ]; then
 		awk '/^BATMAN ADVANCED$/{f=1};/^$/{f=0};f' "${TMPNAME}/upstream/MAINTAINERS" > "${TMPNAME}/upstream/MAINTAINERS.2"
 		mv "${TMPNAME}/upstream/MAINTAINERS.2" "${TMPNAME}/upstream/MAINTAINERS"
@@ -373,8 +372,8 @@ compare_upstream_extract()
 	"${UGLY_HACK_FILTER}" "${TMPNAME}/batadv/net/batman-adv/"*.c "${TMPNAME}/batadv/net/batman-adv/"*.h
 
 	# compare against batman_adv.h
-	git archive --remote="${REMOTE}" --format=tar --prefix="${TMPNAME}/batadv/" "$branch" -- include/uapi/linux/batman_adv.h include/uapi/linux/batadv_packet.h | tar x
-	git archive --remote="linux-next/.git/" --format=tar --prefix="${TMPNAME}/upstream/" "${upstream_rev}" -- include/uapi/linux/batman_adv.h include/uapi/linux/batadv_packet.h | tar x
+	git archive --remote="${REMOTE}" --format=tar --prefix="batadv/" "$branch" -- include/uapi/linux/batman_adv.h include/uapi/linux/batadv_packet.h | tar -x -C "${TMPNAME}"
+	git archive --remote="linux-next/.git/" --format=tar --prefix="upstream/" "${upstream_rev}" -- include/uapi/linux/batman_adv.h include/uapi/linux/batadv_packet.h | tar -x -C "${TMPNAME}"
 }
 
 compare_upstream_report()
@@ -538,7 +537,7 @@ testbranch()
 {
 	branch="$1"
 
-	if ! git archive --remote="${REMOTE}" --format=tar --prefix="${TMPNAME}/" "$branch" > "${TMPNAME}.tar" 2> "${TMPNAME}.log"; then
+	if ! git archive --remote="${REMOTE}" --format=tar "$branch" > "${TMPNAME}.tar" 2> "${TMPNAME}.log"; then
 		report_setup_failure "${branch}" "git archive" "${TMPNAME}.log"
 		rm -f "${TMPNAME}.tar" "${TMPNAME}.log"
 		return
@@ -564,7 +563,8 @@ testbranch()
 	(
 		# static pretest
 		rm -rf "${TMPNAME}"
-		tar -xf "${TMPNAME}.tar"
+		mkdir "${TMPNAME}"
+		tar -xf "${TMPNAME}.tar" -C "${TMPNAME}"
 		"${UGLY_HACK_FILTER}" "${TMPNAME}/net/batman-adv/"*.c "${TMPNAME}/net/batman-adv/"*.h
 		cd "${TMPNAME}" || exit 1
 
@@ -586,7 +586,8 @@ testbranch()
 	(
 		# build tests
 		rm -rf "${TMPNAME}"
-		tar -xf "${TMPNAME}.tar"
+		mkdir "${TMPNAME}"
+		tar -xf "${TMPNAME}.tar" -C "${TMPNAME}"
 		cd "${TMPNAME}" || exit 1
 
 		start_time="$(date +%s)"
