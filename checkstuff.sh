@@ -137,7 +137,7 @@ build_path()
 
 simplify_config_string()
 {
-	config="$@"
+	config="$*"
 	config_simple="$(echo "${config}"|sed 's/CONFIG_BATMAN_ADV_//g')"
 
 	echo "cfg: ${config_simple}"
