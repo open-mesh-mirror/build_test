@@ -1,5 +1,4 @@
 #! /usr/bin/python3
-# -*- coding: utf-8 -*-
 
 
 import sys
@@ -10,13 +9,13 @@ def fix_file(f):
     t = []
     accept = True
 
-    for l in lines:
-        if 'UGLY_HACK' in l:
-            if 'UGLY_HACK_NEW' in l:
+    for line in lines:
+        if 'UGLY_HACK' in line:
+            if 'UGLY_HACK_NEW' in line:
                 accept = True
-            elif 'UGLY_HACK_OLD' in l:
+            elif 'UGLY_HACK_OLD' in line:
                 accept = False
-            elif 'UGLY_HACK_STOP' in l:
+            elif 'UGLY_HACK_STOP' in line:
                 accept = True
 
             continue
@@ -24,13 +23,13 @@ def fix_file(f):
         if not accept:
             continue
 
-        t.append(l)
+        t.append(line)
 
     f.seek(0)
     f.truncate()
 
     f.write(''.join(t))
-    
+
 
 
 def main():
