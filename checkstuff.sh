@@ -381,7 +381,7 @@ test_compare_net()
 	git archive --remote="${REMOTE}" --format=tar --prefix="${TMPNAME}/batadv/" "$branch" -- include/uapi/linux/batman_adv.h include/uapi/linux/batadv_packet.h | tar x
 	git archive --remote="linux-next/.git/" --format=tar --prefix="${TMPNAME}/net/" "${upstream_rev}" -- include/uapi/linux/batman_adv.h include/uapi/linux/batadv_packet.h | tar x
 
-	diff -ruN "${TMPNAME}"/batadv "${TMPNAME}"/net|diffstat -w 71 -q -p2 > "${TMPNAME}"/log
+	(cd "${TMPNAME}" && diff -ruN batadv net) | diffstat -w 71 -q -p1 > "${TMPNAME}"/log
 	if [ -s "${TMPNAME}/log" ]; then
 		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "difference between ${upstream_name} and batadv ${branch}" "${TMPNAME}"/log "${TMPNAME}"/log
 	fi
@@ -431,7 +431,7 @@ test_compare_net_next()
 	git archive --remote="${REMOTE}" --format=tar --prefix="${TMPNAME}/batadv/" "$branch" -- include/uapi/linux/batman_adv.h include/uapi/linux/batadv_packet.h | tar x
 	git archive --remote="linux-next/.git/" --format=tar --prefix="${TMPNAME}/netnext/" "${upstream_rev}" -- include/uapi/linux/batman_adv.h include/uapi/linux/batadv_packet.h | tar x
 
-	diff -ruN "${TMPNAME}"/batadv "${TMPNAME}"/netnext|diffstat -w 71 -q -p2 > "${TMPNAME}"/log
+	(cd "${TMPNAME}" && diff -ruN batadv netnext) | diffstat -w 71 -q -p1 > "${TMPNAME}"/log
 	if [ -s "${TMPNAME}/log" ]; then
 		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "difference between ${upstream_name} and batadv ${branch}" "${TMPNAME}"/log "${TMPNAME}"/log
 	fi
