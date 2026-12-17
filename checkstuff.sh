@@ -463,17 +463,17 @@ test_headers()
 		echo 'batman-adv-y += types.o' >> net/batman-adv/Makefile
 
 		make KERNELPATH="${LINUX_HEADERS}/${LINUX_DEFAULT_VERSION}" $MAKE_CONFIG clean
-		make KERNELPATH="${LINUX_HEADERS}/${LINUX_DEFAULT_VERSION}" -j1 -k CC="iwyu -ferror-limit=1073741824 -Xiwyu --no_fwd_decls -Xiwyu --prefix_header_includes=keep -Xiwyu --no_default_mappings -Xiwyu --transitive_includes_only -Xiwyu --verbose=1 -Xiwyu --mapping_file=$IWYU_KERNEL_MAPPINGS" $MAKE_CONFIG 2> test
+		make KERNELPATH="${LINUX_HEADERS}/${LINUX_DEFAULT_VERSION}" -j1 -k CC="iwyu -ferror-limit=1073741824 -Xiwyu --no_fwd_decls -Xiwyu --prefix_header_includes=keep -Xiwyu --no_default_mappings -Xiwyu --transitive_includes_only -Xiwyu --verbose=1 -Xiwyu --mapping_file=$IWYU_KERNEL_MAPPINGS" $MAKE_CONFIG 2> iwyu.log
 
 		bpath="$(build_path)"
 
 		git add -f "${bpath}" "${spath}"
 
-		sed -i '/\/\/ for const_test_bit$/d' test
-		sed -i '/^#include ".*net\/batman-adv\/main\.h"$/d' test
+		sed -i '/\/\/ for const_test_bit$/d' iwyu.log
+		sed -i '/^#include ".*net\/batman-adv\/main\.h"$/d' iwyu.log
 		# for log.c x86 REQUIRED_MASK
-		sed -i '/^#include <asm\/cpufeatures\.h>.*$/d' test
-		"${FIX_INCLUDE_SORT}" --nosafe_headers --separate_project_includes="$(pwd)/${bpath}" < test
+		sed -i '/^#include <asm\/cpufeatures\.h>.*$/d' iwyu.log
+		"${FIX_INCLUDE_SORT}" --nosafe_headers --separate_project_includes="$(pwd)/${bpath}" < iwyu.log
 
 		# remove extra noise
 		git checkout -f -- compat-include
