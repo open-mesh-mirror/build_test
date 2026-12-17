@@ -1,0 +1,2 @@
+# Known smatch output. One grep basic regular expression per line.
+batadv_recv_frag_packet() warn: variable dereferenced before check 'skb'

@@ -3,4 +3,9 @@
 /linux-build
 /linux-next
 /tmp.*
-/mail
+/config-warnings.txt
+/coccinelle
+/smatch
+/sparse
+/target
+/ccache

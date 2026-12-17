@@ -1,0 +1,5 @@
+# copy of upstream fix_includes.py, kept as is
+extend-exclude = ["testhelpers/fix_includes_sort.py"]
+
+[lint]
+select = ["B", "E", "F", "UP", "W"]

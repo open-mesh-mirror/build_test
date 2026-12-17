@@ -6,7 +6,7 @@ import random
 
 try:
     max_len = int(sys.argv[1])
-except:
+except (IndexError, ValueError):
     max_len = 4
 
 configs = sys.argv[2:]
@@ -24,7 +24,7 @@ for j in range(0, max_len):
 
     option_set = []
     for i in range(0, len(configs)):
-        option_set.append("CONFIG_BATMAN_ADV_%s=%s" % (configs[i], x[i]))
+        option_set.append(f"CONFIG_BATMAN_ADV_{configs[i]}={x[i]}")
     options = "+".join(option_set)
 
     if options not in random_options:

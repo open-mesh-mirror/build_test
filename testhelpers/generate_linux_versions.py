@@ -5,7 +5,7 @@ import random
 
 try:
     max_len = int(sys.argv[1])
-except:
+except (IndexError, ValueError):
     max_len = 0
 
 versions = sys.argv[2:]

@@ -1,5 +1,4 @@
 #! /usr/bin/python3
-# -*- coding: utf-8 -*-
 
 
 import sys
@@ -13,7 +12,7 @@ def usage():
     if len(sys.argv) > 0:
         app = sys.argv[0]
 
-    print('%s source.c' % (app))
+    print(f'{app} source.c')
     sys.exit(1)
 
 
@@ -93,13 +92,13 @@ def check_combound_statement(line, pos):
         return False
 
     # check if this position is actually possible
-    if expected_post < 0 or expected_post > len(line):
+    if expected_post < 0 or expected_post >= len(line):
         return False
 
     if line[expected_post] == expected:
         return True
     else:
-        False
+        return False
 
 
 def main():
@@ -124,9 +123,8 @@ def main():
         if nonspace_pos != -1 and len(bracket_stack) != 0:
             expected = bracket_stack[len(bracket_stack) - 1] + 1
             if expected != nonspace_pos:
-                print("Found wrong alignment at %s:%u,"
-                      " was %u but expected %u" %
-                      (sys.argv[1], i + 1, nonspace_pos + 1, expected + 1))
+                print(f"Found wrong alignment at {sys.argv[1]}:{i + 1},"
+                      f" was {nonspace_pos + 1} but expected {expected + 1}")
 
         # create stack of opened and closed brackets
         pos = 0

@@ -1,6 +1,6 @@
 #! /bin/bash
 
-cd "$(dirname "$0")"
+cd "$(dirname "$0")" || exit 1
 
 TO=${TO:="$(whoami)"}
 FROM=${FROM:="$(whoami)"}
@@ -17,8 +17,10 @@ MAX_BUILDTIME_PER_BRANCH=${MAX_BUILDTIME_PER_BRANCH:=725328000}
 
 . linux-versions
 
-DEFAULT_TMPNAME="$(mktemp -d -p. -u)"
-TMPNAME=${TMPNAME:=${DEFAULT_TMPNAME}}
+# must stay relative: it is also used as git archive prefix
+WORKDIR="$(mktemp -d -p .)" || exit 1
+trap 'rm -rf "${WORKDIR}"' EXIT
+TMPNAME=${TMPNAME:="${WORKDIR}/tree"}
 
 SPARSE="$(pwd)/linux-build/sparse/sparse"
 SMATCH="$(pwd)/linux-build/smatch/smatch"
@@ -26,12 +28,11 @@ BRACKET="$(pwd)/testhelpers/bracket_align.py"
 LINUXNEXT="$(pwd)/linux-next"
 CHECKPATCH="${LINUXNEXT}/scripts/checkpatch.pl"
 KERNELDOC="${LINUXNEXT}/scripts/kernel-doc"
-UNUSED_SYMBOLS="$(pwd)/testhelpers/find_unused_symbols.sh"
-WRONG_NAMESPACE="$(pwd)/testhelpers/find_wrong_namespace.sh"
-MISSING_KERNELDOC_SYMBOLS="$(pwd)/testhelpers/find_missing_kerneldoc_symbols.sh"
+CHECK_SYMBOLS="$(pwd)/testhelpers/check_symbols.py"
 IWYU_KERNEL_MAPPINGS="$(pwd)/testhelpers/kernel_mappings.iwyu"
 FIX_INCLUDE_SORT="$(pwd)/testhelpers/fix_includes_sort.py"
 UGLY_HACK_FILTER="$(pwd)/testhelpers/ugly_hack_filter.py"
+SUPPRESSIONS="$(pwd)/suppressions"
 
 MAIL_AGGREGATOR="$(pwd)/testhelpers/mail_aggregator.py"
 DB="$(pwd)/error.db"
@@ -40,27 +41,27 @@ GENERATE_CONFIG="$(pwd)/testhelpers/generate_config_params.py"
 GENERATE_LINUX_VERSIONS="$(pwd)/testhelpers/generate_linux_versions.py"
 
 MAKE="/usr/bin/make"
+
+# Only valid for the current linux-build image, generate_linux_headers.sh
+# clears it.
+CCACHE_DIR="$(pwd)/ccache"
+# Since linux 6.13, external modules are compiled from their own directory.
+# With paths relative to base_dir, the random TMPNAME then still gives hits
+# in later runs. The directory is also part of the debug info, don't hash it.
+CCACHE_BASEDIR="$(pwd)"
+CCACHE_NOHASHDIR=1
+# avoids the extra preprocessor run on a cache miss
+CCACHE_DEPEND=1
+export CCACHE_DIR CCACHE_BASEDIR CCACHE_NOHASHDIR CCACHE_DEPEND
+
 extra_flags='-Werror -D__CHECK_ENDIAN__ -DDEBUG'
 export LANG=C.UTF-8
 
 check_external()
 {
-	if [ ! -x "${CHECKPATCH}" -o ! -x "${KERNELDOC}" ]; then
+	if [ ! -x "${CHECKPATCH}" ] || [ ! -x "${KERNELDOC}" ]; then
 		echo "Required tool checkpatch and kernel-doc missing:"
-		echo "    git clone --depth=1 --filter=tree:0 --no-tags --single-branch git://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git linux-next"
-		echo "    git --git-dir=linux-next/.git/ remote add -t main --no-tags net-next https://git.kernel.org/pub/scm/linux/kernel/git/netdev/net-next.git"
-		echo "    git --git-dir=linux-next/.git/ config remote.net-next.promisor true"
-		echo "    git --git-dir=linux-next/.git/ config remote.net-next.partialclonefilter tree:0"
-		echo "    git --git-dir=linux-next/.git/ fetch --depth=1 net-next"
-		echo "    git --git-dir=linux-next/.git/ remote add -t main --no-tags net https://git.kernel.org/pub/scm/linux/kernel/git/netdev/net.git"
-		echo "    git --git-dir=linux-next/.git/ config remote.net.promisor true"
-		echo "    git --git-dir=linux-next/.git/ config remote.net.partialclonefilter tree:0"
-		echo "    git --git-dir=linux-next/.git/ fetch --depth=1 net"
-		echo "    git --git-dir=linux-next/.git/ remote add --no-tags batadv https://git.open-mesh.org/batadv.git"
-		echo "    git --git-dir=linux-next/.git/ config remote.batadv.promisor true"
-		echo "    git --git-dir=linux-next/.git/ config remote.batadv.partialclonefilter tree:0"
-		echo "    git --git-dir=linux-next/.git/ fetch --depth=1 batadv"
-		echo "    git --git-dir=linux-next/.git/ maintenance start"
+		echo "    ./create_linux_next.sh"
 		exit 1
 	fi
 
@@ -85,6 +86,25 @@ check_external()
 		echo "    Please remove and rebuild linux-build.img"
 		exit 1
 	fi
+
+	if ! command -v ccache > /dev/null; then
+		echo "Required tool ccache missing"
+		exit 1
+	fi
+}
+
+report_setup_failure()
+{
+	local branch="$1"
+	local step="$2"
+	local logfile="$3"
+
+	"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "setup failed: ${step}" "${logfile}" "${logfile}"
+}
+
+filter_suppressed()
+{
+	grep -v -f <(sed -e '/^#/d' -e '/^$/d' "${SUPPRESSIONS}/$1")
 }
 
 source_path()
@@ -103,17 +123,7 @@ test_coccicheck()
 
 	rm -f log
 	make -s -C "${LINUXNEXT}" DEBUG_FILE=/dev/zero coccicheck MODE=report KBUILD_EXTMOD="$(pwd)/${path}" | \
-		grep -v -e 'Please check for false positives in the output before submitting a patch.' \
-			-e 'When using "patch" mode, carefully review the patch before submitting it.' \
-			-e 'ERROR: next_gw is NULL but dereferenced.' \
-			-e 'tp_meter.c.*ERROR: reference preceded by free on line' \
-			-e 'bridge_loop_avoidance.c.*: WARNING: atomic_dec_and_test variation before object free at line' \
-			-e 'scripts/coccinelle/api/kmalloc_objs.cocci as it does not match mode' \
-			-e 'scripts/coccinelle/api/devm_kmalloc_objs.cocci as it does not match mode' \
-			-e '^$' \
-			-e "recipe for target 'coccicheck' failed" \
-			-e 'coccicheck failed' \
-		> log
+		filter_suppressed coccicheck > log
 	if [ -s "log" ]; then
 		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "coccicheck" log log
 	fi
@@ -132,7 +142,7 @@ build_path()
 
 simplify_config_string()
 {
-	config="$@"
+	config="$*"
 	config_simple="$(echo "${config}"|sed 's/CONFIG_BATMAN_ADV_//g')"
 
 	echo "cfg: ${config_simple}"
@@ -185,7 +195,7 @@ test_checkpatch()
 			continue
 		fi
 
-		if [ "${fname}" = "log.h" -o "${fname}" = "multicast_forw.c" ]; then
+		if [ "${fname}" = "log.h" ] || [ "${fname}" = "multicast_forw.c" ]; then
 			cp_extra_params="${cp_extra_params} --ignore MACRO_ARG_REUSE --ignore C_LOG_NO_NEWLINE"
 		fi
 
@@ -222,7 +232,7 @@ test_brackets()
 
 	for i in "${path}"/*.c "${path}"/*.h include/uapi/linux/*; do
 		fname=$(basename "$i")
-		if [ "$fname" != "compat.c" -a "$fname" != "compat.h" -a "$fname" != "trace.h" ]; then
+		if [ "$fname" != "compat.c" ] && [ "$fname" != "compat.h" ] && [ "$fname" != "trace.h" ]; then
 			rm -f log logfull
 			"${BRACKET}" "$i" &> logfull
 
@@ -252,13 +262,8 @@ test_sparse()
 	linux_name="$2"
 	config="$3"
 
-	# hard-interface.c:.* delete is required for a warning caused by the compat.h hack for get_link_net
-	(EXTRA_CFLAGS="$extra_flags" "${MAKE}" CHECK="${SPARSE} -Wsparse-all -Wno-declaration-after-statement -Wno-flexible-array-sizeof -Wno-flexible-array-nested -Wno-transparent-union -Wnopointer-arith -Wno-ptr-subtraction-blows -Wno-constexpr-not-const -Wno-flexible-array-array  $extra_flags" $config C=1 KERNELPATH="${LINUX_HEADERS}/${linux_name}" 3>&2 2>&1 1>&3 \
-			|grep -v "No such file: c" \
-			|grep -v 'trace.h:' \
-			|grep -v 'include/uapi/linux/perf_event.h:.*: warning: cast truncates bits from constant value (8000000000000000 becomes 0)' \
-			|grep -v "warning: unknown attribute '__copy__'" \
-			|grep -v 'note: in included file.*include/trace/' \
+	(EXTRA_CFLAGS="$extra_flags" "${MAKE}" CHECK="${SPARSE} -Wsparse-all -Wno-declaration-after-statement -Wno-flexible-array-sizeof -Wno-flexible-array-nested -Wno-transparent-union -Wnopointer-arith -Wno-ptr-subtraction-blows -Wno-constexpr-not-const -Wno-flexible-array-array  $extra_flags" CC="ccache gcc" $config C=1 KERNELPATH="${LINUX_HEADERS}/${linux_name}" 3>&2 2>&1 1>&3 \
+			|filter_suppressed sparse \
 			|tee log) &> logfull
 	if [ -s "log" ]; then
 		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "sparse ${linux_name} $(simplify_config_string "${config}")" log logfull
@@ -271,7 +276,7 @@ test_unused_symbols()
 	linux_name="$2"
 	config="$3"
 
-	"${UNUSED_SYMBOLS}" &> log
+	"${CHECK_SYMBOLS}" unused &> log
 	if [ -s "log" ]; then
 		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "unused_symbols ${linux_name} $(simplify_config_string "${config}")" log log
 	fi
@@ -283,7 +288,7 @@ test_wrong_namespace()
 	linux_name="$2"
 	config="$3"
 
-	"${WRONG_NAMESPACE}" &> log
+	"${CHECK_SYMBOLS}" namespace &> log
 	if [ -s "log" ]; then
 		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "wrong namespace symbols ${linux_name} $(simplify_config_string "${config}")" log log
 	fi
@@ -297,8 +302,8 @@ test_missing_kerneldoc_symbols()
 
 	path="$(source_path)"
 
-
-	"${MISSING_KERNELDOC_SYMBOLS}" $("${KERNELDOC}" -rst "${path}"/*{c,h} include/uapi/linux/* 2>/dev/null|grep '^\.\. c:function::'|sed -e 's/[^(]* \([A-Za-z_][A-Za-z0-9_]*\) (.*/\1/') &> log
+	mapfile -t documented < <("${KERNELDOC}" -rst "${path}"/*.{c,h} include/uapi/linux/* 2>/dev/null|grep '^\.\. c:function::'|sed -e 's/[^(]* \([A-Za-z_][A-Za-z0-9_]*\) (.*/\1/')
+	"${CHECK_SYMBOLS}" kerneldoc "${documented[@]}" &> log
 	if [ -s "log" ]; then
 		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "missing kerneldoc for non-static symbols ${linux_name} $(simplify_config_string "${config}")" log log
 	fi
@@ -310,13 +315,13 @@ test_smatch()
 	linux_name="$2"
 	config="$3"
 
-	EXTRA_CFLAGS="$extra_flags" "${MAKE}" CHECK="${SMATCH} -p=kernel --two-passes --file-output $extra_flags" $config C=1 KERNELPATH="${LINUX_HEADERS}/${linux_name}" -j"${JOBS}" &> /dev/null
-	# installed filters:
-	#
+	# --succeed: a smatch error must not stop make before all files are checked
+	if ! EXTRA_CFLAGS="$extra_flags" "${MAKE}" CHECK="${SMATCH} -p=kernel --two-passes --file-output --succeed $extra_flags" CC="ccache gcc" $config C=1 KERNELPATH="${LINUX_HEADERS}/${linux_name}" -j"${JOBS}" > /dev/null 2> logfull; then
+		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "smatch build failed ${linux_name} $(simplify_config_string "${config}")" logfull logfull
+	fi
+
 	path="$(build_path)"
-	cat "${path}"/*.smatch \
-		|grep -v "batadv_recv_frag_packet() warn: variable dereferenced before check 'skb'" \
-		> log
+	cat "${path}"/*.smatch | filter_suppressed smatch > log
 	if [ -s "log" ]; then
 		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "smatch ${linux_name} $config" log log
 	fi
@@ -327,60 +332,82 @@ test_main_include()
 	branch="$1"
 
 	spath="$(source_path)"
-	for i in $(ls -1 "${spath}"|grep -v -e '^main.h$' -e '^types.h$' -e '^version.h$' -e '^version.c$' -e '^trace.c$'|grep -e '\.c$' -e '\.h$'); do
-		grep -L '#[[:space:]]*include[[:space:]]*"main.h"' net/batman-adv/"$i"
+	for i in "${spath}"/*.[ch]; do
+		case "$(basename "$i")" in
+		main.h|types.h|version.h|version.c|trace.c)
+			continue
+			;;
+		esac
+
+		grep -L '#[[:space:]]*include[[:space:]]*"main.h"' "$i"
 	done|sed 's/^/missing include for "main.h" in /' > log
 	if [ -s "log" ]; then
 		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "main.h include missing" log log
 	fi
 }
 
-test_compare_net()
+# Extract the files of a batadv branch to ${TMPNAME}/batadv and the same
+# files of upstream_rev in linux-next to ${TMPNAME}/upstream
+compare_upstream_extract()
 {
-	branch="$1"
+	local branch="$1"
+	local upstream_rev="$2"
 
 	rm -rf "${TMPNAME}"
 	mkdir "${TMPNAME}"
 
-	upstream_rev="net/main"
-	upstream_name="net"
-
 	git archive --remote="${REMOTE}" --format=tar --prefix="${TMPNAME}/batadv/" "$branch" -- net/batman-adv/ Documentation/networking/batman-adv.rst | tar x
-	git archive --remote="linux-next/.git/" --format=tar --prefix="${TMPNAME}/net/" "${upstream_rev}" -- net/batman-adv/ Documentation/networking/batman-adv.rst | tar x
+	git archive --remote="linux-next/.git/" --format=tar --prefix="${TMPNAME}/upstream/" "${upstream_rev}" -- net/batman-adv/ Documentation/networking/batman-adv.rst | tar x
 
 	# compare against stripped down MAINTAINERS when available
 	git archive --remote="${REMOTE}" --format=tar --prefix="${TMPNAME}/batadv/" "$branch" -- MAINTAINERS | tar x
-	git archive --remote="linux-next/.git/" --format=tar --prefix="${TMPNAME}/net/" "${upstream_rev}" -- MAINTAINERS | tar x
+	git archive --remote="linux-next/.git/" --format=tar --prefix="${TMPNAME}/upstream/" "${upstream_rev}" -- MAINTAINERS | tar x
 	if [ -r "${TMPNAME}/batadv/MAINTAINERS" ]; then
-		awk '/^BATMAN ADVANCED$/{f=1};/^$/{f=0};f' "${TMPNAME}/net/MAINTAINERS" > "${TMPNAME}/net/MAINTAINERS.2"
-		mv "${TMPNAME}/net/MAINTAINERS.2" "${TMPNAME}/net/MAINTAINERS"
+		awk '/^BATMAN ADVANCED$/{f=1};/^$/{f=0};f' "${TMPNAME}/upstream/MAINTAINERS" > "${TMPNAME}/upstream/MAINTAINERS.2"
+		mv "${TMPNAME}/upstream/MAINTAINERS.2" "${TMPNAME}/upstream/MAINTAINERS"
 	else
-		rm -f "${TMPNAME}/net/MAINTAINERS"
+		rm -f "${TMPNAME}/upstream/MAINTAINERS"
 	fi
-
-        # only allow YEAR.RELEASE version numbers and not YEAR.RELEASE.MINOR in net.git
-        sed -i 's/^#define BATADV_SOURCE_VERSION "\([0-9][0-9]*\)\.\([0-9][0-9]*\)\(\.[0-9][0-9]*\)*"/#define BATADV_SOURCE_VERSION "\1.\2"/' "${TMPNAME}/batadv/net/batman-adv/main.h"
 
 	# Filter out usage of compat hacks
 	"${UGLY_HACK_FILTER}" "${TMPNAME}/batadv/net/batman-adv/"*.c "${TMPNAME}/batadv/net/batman-adv/"*.h
 
 	# compare against batman_adv.h
 	git archive --remote="${REMOTE}" --format=tar --prefix="${TMPNAME}/batadv/" "$branch" -- include/uapi/linux/batman_adv.h include/uapi/linux/batadv_packet.h | tar x
-	git archive --remote="linux-next/.git/" --format=tar --prefix="${TMPNAME}/net/" "${upstream_rev}" -- include/uapi/linux/batman_adv.h include/uapi/linux/batadv_packet.h | tar x
+	git archive --remote="linux-next/.git/" --format=tar --prefix="${TMPNAME}/upstream/" "${upstream_rev}" -- include/uapi/linux/batman_adv.h include/uapi/linux/batadv_packet.h | tar x
+}
 
-	diff -ruN "${TMPNAME}"/batadv "${TMPNAME}"/net > /home/sven/projekte/build_test/foo.diff
-	diff -ruN "${TMPNAME}"/batadv "${TMPNAME}"/net|diffstat -w 71 -q -p2 > "${TMPNAME}"/log
+compare_upstream_report()
+{
+	local branch="$1"
+	local upstream_name="$2"
+
+	(cd "${TMPNAME}" && diff -ruN batadv upstream) | diffstat -w 71 -q -p1 > "${TMPNAME}"/log
 	if [ -s "${TMPNAME}/log" ]; then
 		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "difference between ${upstream_name} and batadv ${branch}" "${TMPNAME}"/log "${TMPNAME}"/log
 	fi
 }
 
+test_compare_net()
+{
+	local branch="$1"
+
+	compare_upstream_extract "${branch}" "net/main"
+
+	# only allow YEAR.RELEASE version numbers and not YEAR.RELEASE.MINOR in net.git
+	sed -i 's/^#define BATADV_SOURCE_VERSION "\([0-9][0-9]*\)\.\([0-9][0-9]*\)\(\.[0-9][0-9]*\)*"/#define BATADV_SOURCE_VERSION "\1.\2"/' "${TMPNAME}/batadv/net/batman-adv/main.h"
+
+	compare_upstream_report "${branch}" "net"
+}
+
 test_compare_net_next()
 {
-	branch="$1"
-
-	rm -rf "${TMPNAME}"
-	mkdir "${TMPNAME}"
+	local branch="$1"
+	local netnext_rev
+	local net_rev
+	local netmerge_base
+	local upstream_rev
+	local upstream_name
 
 	netnext_rev="$(git -C "linux-next" rev-parse net-next/main)"
 	net_rev="$(git -C "linux-next" rev-parse net/main)"
@@ -395,62 +422,24 @@ test_compare_net_next()
 		upstream_name="net-next"
 	fi
 
-	git archive --remote="${REMOTE}" --format=tar --prefix="${TMPNAME}/batadv/" "$branch" -- net/batman-adv/ Documentation/networking/batman-adv.rst | tar x
-	git archive --remote="linux-next/.git/" --format=tar --prefix="${TMPNAME}/netnext/" "${upstream_rev}" -- net/batman-adv/ Documentation/networking/batman-adv.rst | tar x
-
-	# compare against stripped down MAINTAINERS when available
-	git archive --remote="${REMOTE}" --format=tar --prefix="${TMPNAME}/batadv/" "$branch" -- MAINTAINERS | tar x
-	git archive --remote="linux-next/.git/" --format=tar --prefix="${TMPNAME}/netnext/" "${upstream_rev}" -- MAINTAINERS | tar x
-	if [ -r "${TMPNAME}/batadv/MAINTAINERS" ]; then
-		awk '/^BATMAN ADVANCED$/{f=1};/^$/{f=0};f' "${TMPNAME}/netnext/MAINTAINERS" > "${TMPNAME}/netnext/MAINTAINERS.2"
-		mv "${TMPNAME}/netnext/MAINTAINERS.2" "${TMPNAME}/netnext/MAINTAINERS"
-	else
-		rm -f "${TMPNAME}/netnext/MAINTAINERS"
-	fi
+	compare_upstream_extract "${branch}" "${upstream_rev}"
 
 	# drop version number for now
-	sed -i 's/^#define BATADV_SOURCE_VERSION "[^"]*"/#define BATADV_SOURCE_VERSION ""/' "${TMPNAME}/netnext/net/batman-adv/main.h"
+	sed -i 's/^#define BATADV_SOURCE_VERSION "[^"]*"/#define BATADV_SOURCE_VERSION ""/' "${TMPNAME}/upstream/net/batman-adv/main.h"
 	sed -i 's/^#define BATADV_SOURCE_VERSION "[^"]*"/#define BATADV_SOURCE_VERSION ""/' "${TMPNAME}/batadv/net/batman-adv/main.h"
 
-	# Filter out usage of compat hacks
-	"${UGLY_HACK_FILTER}" "${TMPNAME}/batadv/net/batman-adv/"*.c "${TMPNAME}/batadv/net/batman-adv/"*.h
-
-	# compare against batman_adv.h
-	git archive --remote="${REMOTE}" --format=tar --prefix="${TMPNAME}/batadv/" "$branch" -- include/uapi/linux/batman_adv.h include/uapi/linux/batadv_packet.h | tar x
-	git archive --remote="linux-next/.git/" --format=tar --prefix="${TMPNAME}/netnext/" "${upstream_rev}" -- include/uapi/linux/batman_adv.h include/uapi/linux/batadv_packet.h | tar x
-
-	diff -ruN "${TMPNAME}"/batadv "${TMPNAME}"/netnext|diffstat -w 71 -q -p2 > "${TMPNAME}"/log
-	if [ -s "${TMPNAME}/log" ]; then
-		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "difference between ${upstream_name} and batadv ${branch}" "${TMPNAME}"/log "${TMPNAME}"/log
-	fi
+	compare_upstream_report "${branch}" "${upstream_name}"
 }
 
-test_check_batadv_net()
+test_check_ugly_hack()
 {
-	branch="$1"
+	local branch="$1"
+	local upstream_name="$2"
 
 	rm -rf "${TMPNAME}"
 	mkdir "${TMPNAME}"
 
-	upstream_rev="batadv/batadv/net"
-
-	git -C "linux-next/.git/" grep 'UGLY_HACK' "${upstream_rev}" > "${TMPNAME}"/log
-
-	if [ -s "${TMPNAME}/log" ]; then
-		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "UGLY_HACK in ${upstream_name}" "${TMPNAME}"/log "${TMPNAME}"/log
-	fi
-}
-
-test_check_batadv_net_next()
-{
-	branch="$1"
-
-	rm -rf "${TMPNAME}"
-	mkdir "${TMPNAME}"
-
-	upstream_rev="batadv/batadv/net-next"
-
-	git -C "linux-next/.git/" grep 'UGLY_HACK' "${upstream_rev}" > "${TMPNAME}"/log
+	git -C "linux-next/.git/" grep 'UGLY_HACK' "batadv/${upstream_name}" > "${TMPNAME}"/log
 
 	if [ -s "${TMPNAME}/log" ]; then
 		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "UGLY_HACK in ${upstream_name}" "${TMPNAME}"/log "${TMPNAME}"/log
@@ -462,7 +451,13 @@ test_headers()
 	branch="$1"
 
 	rm -rf "${TMPNAME}"
-	git clone -b "$branch" "${REMOTE}" "${TMPNAME}"
+	if ! git clone -b "$branch" "${REMOTE}" "${TMPNAME}" 2> "${TMPNAME}.log"; then
+		report_setup_failure "${branch}" "git clone for headers" "${TMPNAME}.log"
+		rm -rf "${TMPNAME}" "${TMPNAME}.log"
+		return
+	fi
+	rm -f "${TMPNAME}.log"
+
 	(
 		cd "${TMPNAME}" || exit
 		spath="$(source_path)"
@@ -479,17 +474,17 @@ test_headers()
 		echo 'batman-adv-y += types.o' >> net/batman-adv/Makefile
 
 		make KERNELPATH="${LINUX_HEADERS}/${LINUX_DEFAULT_VERSION}" $MAKE_CONFIG clean
-		make KERNELPATH="${LINUX_HEADERS}/${LINUX_DEFAULT_VERSION}" -j1 -k CC="iwyu -ferror-limit=1073741824 -Xiwyu --no_fwd_decls -Xiwyu --prefix_header_includes=keep -Xiwyu --no_default_mappings -Xiwyu --transitive_includes_only -Xiwyu --verbose=1 -Xiwyu --mapping_file=$IWYU_KERNEL_MAPPINGS" $MAKE_CONFIG 2> test
+		make KERNELPATH="${LINUX_HEADERS}/${LINUX_DEFAULT_VERSION}" -j1 -k CC="iwyu -ferror-limit=1073741824 -Xiwyu --no_fwd_decls -Xiwyu --prefix_header_includes=keep -Xiwyu --no_default_mappings -Xiwyu --transitive_includes_only -Xiwyu --verbose=1 -Xiwyu --mapping_file=$IWYU_KERNEL_MAPPINGS" $MAKE_CONFIG 2> iwyu.log
 
 		bpath="$(build_path)"
 
 		git add -f "${bpath}" "${spath}"
 
-		sed -i '/\/\/ for const_test_bit$/d' test
-		sed -i '/^#include ".*net\/batman-adv\/main\.h"$/d' test
+		sed -i '/\/\/ for const_test_bit$/d' iwyu.log
+		sed -i '/^#include ".*net\/batman-adv\/main\.h"$/d' iwyu.log
 		# for log.c x86 REQUIRED_MASK
-		sed -i '/^#include <asm\/cpufeatures\.h>.*$/d' test
-		"${FIX_INCLUDE_SORT}" --nosafe_headers --separate_project_includes="$(pwd)/${bpath}" < test
+		sed -i '/^#include <asm\/cpufeatures\.h>.*$/d' iwyu.log
+		"${FIX_INCLUDE_SORT}" --nosafe_headers --separate_project_includes="$(pwd)/${bpath}" < iwyu.log
 
 		# remove extra noise
 		git checkout -f -- compat-include
@@ -542,18 +537,23 @@ test_builds()
 testbranch()
 {
 	branch="$1"
-	(
-		git archive --remote="${REMOTE}" --format=tar --prefix="${TMPNAME}/" "$branch" > "${TMPNAME}.tar"
 
+	if ! git archive --remote="${REMOTE}" --format=tar --prefix="${TMPNAME}/" "$branch" > "${TMPNAME}.tar" 2> "${TMPNAME}.log"; then
+		report_setup_failure "${branch}" "git archive" "${TMPNAME}.log"
+		rm -f "${TMPNAME}.tar" "${TMPNAME}.log"
+		return
+	fi
+
+	(
 		# external repo tests
 		if [ "$branch" == "${SUBMIT_NET_NEXT_BRANCH}" ]; then
 			test_compare_net_next "${branch}"
-			test_check_batadv_net_next "${branch}"
+			test_check_ugly_hack "${branch}" "batadv/net-next"
 		fi
 
 		if [ "$branch" == "${SUBMIT_NET_BRANCH}" ]; then
 			test_compare_net "${branch}"
-			test_check_batadv_net "${branch}"
+			test_check_ugly_hack "${branch}" "batadv/net"
 		fi
 
 		if [ "$branch" != "${SUBMIT_NET_BRANCH}" ]; then
@@ -566,7 +566,7 @@ testbranch()
 		rm -rf "${TMPNAME}"
 		tar -xf "${TMPNAME}.tar"
 		"${UGLY_HACK_FILTER}" "${TMPNAME}/net/batman-adv/"*.c "${TMPNAME}/net/batman-adv/"*.h
-		cd "${TMPNAME}"
+		cd "${TMPNAME}" || exit 1
 
 		if [ "$branch" != "${SUBMIT_NET_BRANCH}" ]; then
 			test_coccicheck "${branch}"
@@ -574,7 +574,6 @@ testbranch()
 		test_comments "${branch}"
 
 		if [ "$branch" != "${SUBMIT_NET_BRANCH}" ]; then
-			# TODO enable checkpatch again when less noisy
 			test_checkpatch "${branch}"
 
 			test_kerneldoc "${branch}"
@@ -588,7 +587,7 @@ testbranch()
 		# build tests
 		rm -rf "${TMPNAME}"
 		tar -xf "${TMPNAME}.tar"
-		cd "${TMPNAME}"
+		cd "${TMPNAME}" || exit 1
 
 		start_time="$(date +%s)"
 		end_time="$((${start_time} + ${MAX_BUILDTIME_PER_BRANCH}))"
@@ -601,16 +600,20 @@ testbranch()
 			fi
 		done
 	)
-	rm -rf "${TMPNAME}" "${TMPNAME}.tar"
+	rm -rf "${TMPNAME}" "${TMPNAME}.tar" "${TMPNAME}.log"
 }
 
 check_external
 
+"${MAIL_AGGREGATOR}" "${DB}" create
+
 # update linux next for checkpatch/net-next
-git --git-dir=linux-next/.git/ --work-tree=linux-next remote update --prune
+if ! git --git-dir=linux-next/.git/ --work-tree=linux-next remote update --prune &> "${TMPNAME}.log"; then
+	report_setup_failure "linux-next" "remote update" "${TMPNAME}.log"
+fi
+rm -f "${TMPNAME}.log"
 git --git-dir=linux-next/.git/ --work-tree=linux-next reset --hard origin/master
 
-"${MAIL_AGGREGATOR}" "${DB}" create
 for branch in $TESTBRANCHES; do
 	testbranch $branch
 done

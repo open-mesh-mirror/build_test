@@ -3,12 +3,41 @@ set -e
 
 LINUX_REPOSITORY=${LINUX_REPOSITORY:="git+ssh://git@git.open-mesh.org/batadv.git"}
 MAKE_AMD64=${MAKE_AMD64:=1}
+CONFIG_WARNINGS="$(pwd)/config-warnings.txt"
 . linux-versions
+. testhelpers/linux_patches.sh
 
 if mountpoint -q -- "linux-build"; then
 	echo "Please umount linux-build before running this script"
 	exit 1
 fi
+
+# Print the options of a config fragment which did not end up in .config,
+# e.g. because they were renamed or their dependencies are not met
+check_config()
+{
+	version="$1"
+	fragment="$2"
+
+	# the last assignment of an option in the fragment wins
+	awk -F= '/^CONFIG_[A-Za-z0-9_]*=/ { val[$1] = $0 } END { for (o in val) print val[o] }' "${fragment}" | sort | \
+	while read -r requested; do
+		option="${requested%%=*}"
+
+		case "${requested}" in
+		*=n)
+			actual="$(grep "^${option}=" .config || true)"
+			[ -z "${actual}" ] && continue
+			;;
+		*)
+			grep -qxF "${requested}" .config && continue
+			actual="$(grep "^${option}=" .config || echo "${option} not set")"
+			;;
+		esac
+
+		echo "${version}: requested ${requested}, got ${actual}"
+	done
+}
 
 prepare_source()
 {
@@ -22,7 +51,6 @@ CONFIG_MODULES=y
 CONFIG_MODULE_UNLOAD=y
 CONFIG_MODVERSIONS=y
 CONFIG_MODULE_SRCVERSION_ALL=y
-CONFIG_64BIT=y
 CONFIG_HW_RANDOM_VIRTIO=y
 CONFIG_VIRTIO_BALLOON=y
 CONFIG_VSOCKETS=y
@@ -185,9 +213,9 @@ EOF
 	make allnoconfig
 	make kvm_guest.config
 	make debug_kernel.config
+	check_config "${LINUX_VERSION}" ./kernel/configs/debug_kernel.config | tee -a "${CONFIG_WARNINGS}"
 
 	if [ "${LINUX_VERSION}" = "${LINUX_DEFAULT_VERSION}" ]; then
-		# disabled because the build hangs with 6.12-rc1
 		../../smatch/smatch_scripts/build_kernel_data.sh
 	else
 		make prepare
@@ -238,7 +266,11 @@ prepare_linux_headers()
 	for version in ${LINUX_VERSIONS}; do
 		outpath="linux-build/linux/${version}/"
 		git archive --remote="${LINUX_REPOSITORY}" --format tar --prefix="${outpath}" "${version}"|tar x
-		[ ! -d "patches/linux/${version}" ] || git apply --directory="${outpath}" "patches/linux/${version}/"*.patch
+		patchdir="$(patch_dir "${version}")"
+		if [ -n "${patchdir}" ]; then
+			[ "${patchdir}" = "${version}" ] || echo "Using patches of ${patchdir} for ${version}"
+			git apply --directory="${outpath}" "patches/linux/${patchdir}/"*.patch
+		fi
 
 		(
 			set -e
@@ -250,7 +282,9 @@ prepare_linux_headers()
 	done
 }
 
-rm -f linux-build.img
+rm -f linux-build.img "${CONFIG_WARNINGS}"
+# the ccache of checkstuff.sh only matches the old kernel headers
+rm -rf ccache
 rm -rf linux-build
 mkdir -p linux-build/
 
@@ -265,3 +299,10 @@ mkdir -p linux-build
 echo "done"
 echo "Please mount the image:"
 echo "    mount -o loop linux-build.img linux-build"
+
+if [ -s "${CONFIG_WARNINGS}" ]; then
+	echo
+	echo "Requested kernel config options which were not applied:"
+	cat "${CONFIG_WARNINGS}"
+	exit 1
+fi
