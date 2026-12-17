@@ -327,8 +327,14 @@ test_main_include()
 	branch="$1"
 
 	spath="$(source_path)"
-	for i in $(ls -1 "${spath}"|grep -v -e '^main.h$' -e '^types.h$' -e '^version.h$' -e '^version.c$' -e '^trace.c$'|grep -e '\.c$' -e '\.h$'); do
-		grep -L '#[[:space:]]*include[[:space:]]*"main.h"' "${spath}/$i"
+	for i in "${spath}"/*.[ch]; do
+		case "$(basename "$i")" in
+		main.h|types.h|version.h|version.c|trace.c)
+			continue
+			;;
+		esac
+
+		grep -L '#[[:space:]]*include[[:space:]]*"main.h"' "$i"
 	done|sed 's/^/missing include for "main.h" in /' > log
 	if [ -s "log" ]; then
 		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "main.h include missing" log log
