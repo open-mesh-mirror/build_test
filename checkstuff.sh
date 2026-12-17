@@ -87,6 +87,15 @@ check_external()
 	fi
 }
 
+report_setup_failure()
+{
+	local branch="$1"
+	local step="$2"
+	local logfile="$3"
+
+	"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "setup failed: ${step}" "${logfile}" "${logfile}"
+}
+
 source_path()
 {
 	if [ -d "net/batman-adv" ]; then
@@ -543,9 +552,14 @@ test_builds()
 testbranch()
 {
 	branch="$1"
-	(
-		git archive --remote="${REMOTE}" --format=tar --prefix="${TMPNAME}/" "$branch" > "${TMPNAME}.tar"
 
+	if ! git archive --remote="${REMOTE}" --format=tar --prefix="${TMPNAME}/" "$branch" > "${TMPNAME}.tar" 2> "${TMPNAME}.log"; then
+		report_setup_failure "${branch}" "git archive" "${TMPNAME}.log"
+		rm -f "${TMPNAME}.tar" "${TMPNAME}.log"
+		return
+	fi
+
+	(
 		# external repo tests
 		if [ "$branch" == "${SUBMIT_NET_NEXT_BRANCH}" ]; then
 			test_compare_net_next "${branch}"
@@ -567,7 +581,7 @@ testbranch()
 		rm -rf "${TMPNAME}"
 		tar -xf "${TMPNAME}.tar"
 		"${UGLY_HACK_FILTER}" "${TMPNAME}/net/batman-adv/"*.c "${TMPNAME}/net/batman-adv/"*.h
-		cd "${TMPNAME}"
+		cd "${TMPNAME}" || exit 1
 
 		if [ "$branch" != "${SUBMIT_NET_BRANCH}" ]; then
 			test_coccicheck "${branch}"
@@ -588,7 +602,7 @@ testbranch()
 		# build tests
 		rm -rf "${TMPNAME}"
 		tar -xf "${TMPNAME}.tar"
-		cd "${TMPNAME}"
+		cd "${TMPNAME}" || exit 1
 
 		start_time="$(date +%s)"
 		end_time="$((${start_time} + ${MAX_BUILDTIME_PER_BRANCH}))"
@@ -601,7 +615,7 @@ testbranch()
 			fi
 		done
 	)
-	rm -rf "${TMPNAME}" "${TMPNAME}.tar"
+	rm -rf "${TMPNAME}" "${TMPNAME}.tar" "${TMPNAME}.log"
 }
 
 check_external
