@@ -297,8 +297,8 @@ test_missing_kerneldoc_symbols()
 
 	path="$(source_path)"
 
-
-	"${CHECK_SYMBOLS}" kerneldoc $("${KERNELDOC}" -rst "${path}"/*.{c,h} include/uapi/linux/* 2>/dev/null|grep '^\.\. c:function::'|sed -e 's/[^(]* \([A-Za-z_][A-Za-z0-9_]*\) (.*/\1/') &> log
+	mapfile -t documented < <("${KERNELDOC}" -rst "${path}"/*.{c,h} include/uapi/linux/* 2>/dev/null|grep '^\.\. c:function::'|sed -e 's/[^(]* \([A-Za-z_][A-Za-z0-9_]*\) (.*/\1/')
+	"${CHECK_SYMBOLS}" kerneldoc "${documented[@]}" &> log
 	if [ -s "log" ]; then
 		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "missing kerneldoc for non-static symbols ${linux_name} $(simplify_config_string "${config}")" log log
 	fi
