@@ -20,6 +20,8 @@ MAX_BUILDTIME_PER_BRANCH=${MAX_BUILDTIME_PER_BRANCH:=725328000}
 WORKDIR="$(mktemp -d -p "$(pwd)")" || exit 1
 trap 'rm -rf "${WORKDIR}"' EXIT
 TMPNAME=${TMPNAME:="${WORKDIR}/tree"}
+LOG="${WORKDIR}/log"
+LOGFULL="${WORKDIR}/logfull"
 
 SPARSE="$(pwd)/linux-build/sparse/sparse"
 SMATCH="$(pwd)/linux-build/smatch/smatch"
@@ -106,6 +108,21 @@ filter_suppressed()
 	grep -v -f <(sed -e '/^#/d' -e '/^$/d' "${SUPPRESSIONS}/$1")
 }
 
+# report BRANCH NAME LOG [LONGLOG]
+#
+# Add a failed test when LOG is not empty
+report()
+{
+	local branch="$1"
+	local name="$2"
+	local log="$3"
+	local longlog="${4:-$3}"
+
+	if [ -s "${log}" ]; then
+		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "${name}" "${log}" "${longlog}"
+	fi
+}
+
 source_path()
 {
 	if [ -d "net/batman-adv" ]; then
@@ -117,15 +134,14 @@ source_path()
 
 test_coccicheck()
 {
-	branch="$1"
+	local branch="$1"
+	local path
+
 	path="$(source_path)"
 
-	rm -f log
 	make -s -C "${LINUXNEXT}" DEBUG_FILE=/dev/zero coccicheck MODE=report KBUILD_EXTMOD="$(pwd)/${path}" | \
-		filter_suppressed coccicheck > log
-	if [ -s "log" ]; then
-		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "coccicheck" log log
-	fi
+		filter_suppressed coccicheck > "${LOG}"
+	report "${branch}" "coccicheck" "${LOG}"
 }
 
 build_path()
@@ -141,54 +157,48 @@ build_path()
 
 simplify_config_string()
 {
-	config="$*"
-	config_simple="$(echo "${config}"|sed 's/CONFIG_BATMAN_ADV_//g')"
+	local config="$*"
 
-	echo "cfg: ${config_simple}"
+	echo "cfg: ${config//CONFIG_BATMAN_ADV_/}"
 }
 
 test_comments()
 {
-	branch="$1"
+	local branch="$1"
+	local path
+
 	path="$(source_path)"
 
-	grep -nE "^\s*\*.+\*/" "${path}"/*.c "${path}"/*.h &> log
-	if [ -s "log" ]; then
-		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "Multiline comment ending at a non-empty line" log log
-	fi
+	grep -nE "^\s*\*.+\*/" "${path}"/*.c "${path}"/*.h &> "${LOG}"
+	report "${branch}" "Multiline comment ending at a non-empty line" "${LOG}"
 
-	grep -nE "/\*\*..*$" "${path}"/*.c "${path}"/*.h|grep -v -E '\*/$' &> log
-	if [ -s "log" ]; then
-		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "Comment starting with two asterisk non-empty line" log log
-	fi
+	grep -nE "/\*\*..*$" "${path}"/*.c "${path}"/*.h|grep -v -E '\*/$' &> "${LOG}"
+	report "${branch}" "Comment starting with two asterisk non-empty line" "${LOG}"
 
-	grep -nE "[^ ]\*/$" "${path}"/*.c "${path}"/*.h &> log
-	if [ -s "log" ]; then
-		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "Comment ending without space" log log
-	fi
+	grep -nE "[^ ]\*/$" "${path}"/*.c "${path}"/*.h &> "${LOG}"
+	report "${branch}" "Comment ending without space" "${LOG}"
 
-	grep -nE "/\*$" "${path}"/*.c "${path}"/*.h &> log
-	if [ -s "log" ]; then
-		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "Multiline comment starting with empty line" log log
-	fi
+	grep -nE "/\*$" "${path}"/*.c "${path}"/*.h &> "${LOG}"
+	report "${branch}" "Multiline comment starting with empty line" "${LOG}"
 }
 
 test_checkpatch()
 {
-	branch="$1"
+	local branch="$1"
+	local path
+	local i
+	local fname
+	local cp_extra_params
+
 	path="$(source_path)"
 
-	rm -f log logfull
 	for i in "${path}"/* include/uapi/linux/*; do
 		if [ ! -f "$i" ]; then
 			continue
 		fi
 
-		rm -f log logfull
-
 		fname="$(basename "$i")"
-		cp_extra_params=""
-		cp_extra_params="${cp_extra_params} --ignore DEPRECATED_TERM"
+		cp_extra_params="--ignore DEPRECATED_TERM"
 
 		if [ "${fname}" = "trace.h" ]; then
 			continue
@@ -201,134 +211,122 @@ test_checkpatch()
 		"${CHECKPATCH}" -q \
 			${cp_extra_params} \
 			--min-conf-desc-length=3 \
-			--strict --file "$i" &> logfull
+			--strict --file "$i" &> "${LOGFULL}"
 
-		if [ -s "logfull" ]; then
-			"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "checkpatch $i" logfull logfull
-		fi
+		report "${branch}" "checkpatch $i" "${LOGFULL}"
 	done
 }
 
 test_kerneldoc()
 {
-	branch="$1"
+	local branch="$1"
+	local path
+
 	path="$(source_path)"
 
-	rm -f log logfull
-
 	("${KERNELDOC}" -Wall -v -none "${path}"/*.{c,h} include/uapi/linux/*.h 2>&1) | \
-		grep -v '^Info: .* Scanning doc for ' &> logfull
-
-	if [ -s "logfull" ]; then
-		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "kerneldoc" logfull logfull
-	fi
+		grep -v '^Info: .* Scanning doc for ' &> "${LOGFULL}"
+	report "${branch}" "kerneldoc" "${LOGFULL}"
 }
 
 test_brackets()
 {
-	branch="$1"
+	local branch="$1"
+	local path
+	local i
+	local fname
+
 	path="$(source_path)"
 
 	for i in "${path}"/*.c "${path}"/*.h include/uapi/linux/*; do
 		fname=$(basename "$i")
 		if [ "$fname" != "compat.c" ] && [ "$fname" != "compat.h" ] && [ "$fname" != "trace.h" ]; then
-			rm -f log logfull
-			"${BRACKET}" "$i" &> logfull
-
-			if [ -s logfull ]; then
-				"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "bracket_align $i" logfull logfull
-			fi
+			"${BRACKET}" "$i" &> "${LOGFULL}"
+			report "${branch}" "bracket_align $i" "${LOGFULL}"
 		fi
 	done
 }
 
 test_xmas_declaration()
 {
-	branch="$1"
+	local branch="$1"
+	local path
+
 	path="$(source_path)"
 
-	rm -f log logfull
-	rxtree --single "${path}"/*.{c,h} | grep -v 'would change' &> logfull
-
-	if [ -s logfull ]; then
-		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "reverse_xmas_tree" logfull logfull
-	fi
+	rxtree --single "${path}"/*.{c,h} | grep -v 'would change' &> "${LOGFULL}"
+	report "${branch}" "reverse_xmas_tree" "${LOGFULL}"
 }
 
 test_sparse()
 {
-	branch="$1"
-	linux_name="$2"
-	config="$3"
+	local branch="$1"
+	local linux_name="$2"
+	local config="$3"
 
 	(EXTRA_CFLAGS="$extra_flags" "${MAKE}" CHECK="${SPARSE} -Wsparse-all -Wno-declaration-after-statement -Wno-flexible-array-sizeof -Wno-flexible-array-nested -Wno-transparent-union -Wnopointer-arith -Wno-ptr-subtraction-blows -Wno-constexpr-not-const -Wno-flexible-array-array  $extra_flags" CC="ccache gcc" $config C=1 KERNELPATH="${LINUX_HEADERS}/${linux_name}" 3>&2 2>&1 1>&3 \
 			|filter_suppressed sparse \
-			|tee log) &> logfull
-	if [ -s "log" ]; then
-		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "sparse ${linux_name} $(simplify_config_string "${config}")" log logfull
-	fi
+			|tee "${LOG}") &> "${LOGFULL}"
+	report "${branch}" "sparse ${linux_name} $(simplify_config_string "${config}")" "${LOG}" "${LOGFULL}"
 }
 
 test_unused_symbols()
 {
-	branch="$1"
-	linux_name="$2"
-	config="$3"
+	local branch="$1"
+	local linux_name="$2"
+	local config="$3"
 
-	"${CHECK_SYMBOLS}" unused &> log
-	if [ -s "log" ]; then
-		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "unused_symbols ${linux_name} $(simplify_config_string "${config}")" log log
-	fi
+	"${CHECK_SYMBOLS}" unused &> "${LOG}"
+	report "${branch}" "unused_symbols ${linux_name} $(simplify_config_string "${config}")" "${LOG}"
 }
 
 test_wrong_namespace()
 {
-	branch="$1"
-	linux_name="$2"
-	config="$3"
+	local branch="$1"
+	local linux_name="$2"
+	local config="$3"
 
-	"${CHECK_SYMBOLS}" namespace &> log
-	if [ -s "log" ]; then
-		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "wrong namespace symbols ${linux_name} $(simplify_config_string "${config}")" log log
-	fi
+	"${CHECK_SYMBOLS}" namespace &> "${LOG}"
+	report "${branch}" "wrong namespace symbols ${linux_name} $(simplify_config_string "${config}")" "${LOG}"
 }
 
 test_missing_kerneldoc_symbols()
 {
-	branch="$1"
-	linux_name="$2"
-	config="$3"
+	local branch="$1"
+	local linux_name="$2"
+	local config="$3"
+	local path
+	local documented
 
 	path="$(source_path)"
 
 	mapfile -t documented < <("${KERNELDOC}" -rst "${path}"/*.{c,h} include/uapi/linux/* 2>/dev/null|grep '^\.\. c:function::'|sed -e 's/[^(]* \([A-Za-z_][A-Za-z0-9_]*\) (.*/\1/')
-	"${CHECK_SYMBOLS}" kerneldoc "${documented[@]}" &> log
-	if [ -s "log" ]; then
-		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "missing kerneldoc for non-static symbols ${linux_name} $(simplify_config_string "${config}")" log log
-	fi
+	"${CHECK_SYMBOLS}" kerneldoc "${documented[@]}" &> "${LOG}"
+	report "${branch}" "missing kerneldoc for non-static symbols ${linux_name} $(simplify_config_string "${config}")" "${LOG}"
 }
 
 test_smatch()
 {
-	branch="$1"
-	linux_name="$2"
-	config="$3"
+	local branch="$1"
+	local linux_name="$2"
+	local config="$3"
+	local path
 
 	# --succeed: a smatch error must not stop make before all files are checked
-	if ! EXTRA_CFLAGS="$extra_flags" "${MAKE}" CHECK="${SMATCH} -p=kernel --two-passes --file-output --succeed $extra_flags" CC="ccache gcc" $config C=1 KERNELPATH="${LINUX_HEADERS}/${linux_name}" -j"${JOBS}" > /dev/null 2> logfull; then
-		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "smatch build failed ${linux_name} $(simplify_config_string "${config}")" logfull logfull
+	if ! EXTRA_CFLAGS="$extra_flags" "${MAKE}" CHECK="${SMATCH} -p=kernel --two-passes --file-output --succeed $extra_flags" CC="ccache gcc" $config C=1 KERNELPATH="${LINUX_HEADERS}/${linux_name}" -j"${JOBS}" > /dev/null 2> "${LOGFULL}"; then
+		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "smatch build failed ${linux_name} $(simplify_config_string "${config}")" "${LOGFULL}" "${LOGFULL}"
 	fi
 
 	path="$(build_path)"
-	cat "${path}"/*.smatch | filter_suppressed smatch > log
-	if [ -s "log" ]; then
-		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "smatch ${linux_name} $config" log log
-	fi
+	cat "${path}"/*.smatch | filter_suppressed smatch > "${LOG}"
+	report "${branch}" "smatch ${linux_name} $config" "${LOG}"
 }
 
 test_main_include()
 {
-	branch="$1"
+	local branch="$1"
+	local spath
+	local i
 
 	spath="$(source_path)"
 	for i in "${spath}"/*.[ch]; do
@@ -339,10 +337,8 @@ test_main_include()
 		esac
 
 		grep -L '#[[:space:]]*include[[:space:]]*"main.h"' "$i"
-	done|sed 's/^/missing include for "main.h" in /' > log
-	if [ -s "log" ]; then
-		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "main.h include missing" log log
-	fi
+	done|sed 's/^/missing include for "main.h" in /' > "${LOG}"
+	report "${branch}" "main.h include missing" "${LOG}"
 }
 
 # Extract the files of a batadv branch to ${TMPNAME}/batadv and the same
@@ -381,10 +377,8 @@ compare_upstream_report()
 	local branch="$1"
 	local upstream_name="$2"
 
-	(cd "${TMPNAME}" && diff -ruN batadv upstream) | diffstat -w 71 -q -p1 > "${TMPNAME}"/log
-	if [ -s "${TMPNAME}/log" ]; then
-		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "difference between ${upstream_name} and batadv ${branch}" "${TMPNAME}"/log "${TMPNAME}"/log
-	fi
+	(cd "${TMPNAME}" && diff -ruN batadv upstream) | diffstat -w 71 -q -p1 > "${LOG}"
+	report "${branch}" "difference between ${upstream_name} and batadv ${branch}" "${LOG}"
 }
 
 test_compare_net()
@@ -435,27 +429,20 @@ test_check_ugly_hack()
 	local branch="$1"
 	local upstream_name="$2"
 
-	rm -rf "${TMPNAME}"
-	mkdir "${TMPNAME}"
-
-	git -C "linux-next/.git/" grep 'UGLY_HACK' "batadv/${upstream_name}" > "${TMPNAME}"/log
-
-	if [ -s "${TMPNAME}/log" ]; then
-		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "UGLY_HACK in ${upstream_name}" "${TMPNAME}"/log "${TMPNAME}"/log
-	fi
+	git -C "linux-next/.git/" grep 'UGLY_HACK' "batadv/${upstream_name}" > "${LOG}"
+	report "${branch}" "UGLY_HACK in ${upstream_name}" "${LOG}"
 }
 
 test_headers()
 {
-	branch="$1"
+	local branch="$1"
 
 	rm -rf "${TMPNAME}"
-	if ! git clone -b "$branch" "${REMOTE}" "${TMPNAME}" 2> "${TMPNAME}.log"; then
-		report_setup_failure "${branch}" "git clone for headers" "${TMPNAME}.log"
-		rm -rf "${TMPNAME}" "${TMPNAME}.log"
+	if ! git clone -b "$branch" "${REMOTE}" "${TMPNAME}" 2> "${LOG}"; then
+		report_setup_failure "${branch}" "git clone for headers" "${LOG}"
+		rm -rf "${TMPNAME}"
 		return
 	fi
-	rm -f "${TMPNAME}.log"
 
 	(
 		cd "${TMPNAME}" || exit
@@ -493,18 +480,19 @@ test_headers()
 		sed -i '/^#include <linux\/minmax.h>$/,+1d' net/batman-adv/trace.h
 
 		"${FIX_INCLUDE_SORT}" --reorder --sort_only "${bpath}"/*.c "${bpath}"/*.h
-		git diff > log
-
+		git diff > "${LOG}"
 	)
-	if [ -s "${TMPNAME}/log" ]; then
-		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "headers" "${TMPNAME}"/log "${TMPNAME}"/log
-	fi
+	report "${branch}" "headers" "${LOG}"
 	rm -rf "${TMPNAME}"
 }
 
 test_builds()
 {
-	branch="$1"
+	local branch="$1"
+	local linux_test_versions
+	local c
+	local config
+	local linux_name
 
 	linux_test_versions="$("${GENERATE_LINUX_VERSIONS}" "${LINUX_VERSIONS_PER_RUN}" ${LINUX_VERSIONS})"
 	for c in `"${GENERATE_CONFIG}" "${CONFIGS_PER_RUN}" BLA DAT DEBUG TRACING MCAST BATMAN_V`; do
@@ -512,8 +500,6 @@ test_builds()
 
 		for linux_name in ${linux_test_versions}; do
 			"${MAIL_AGGREGATOR}" "${DB}" add_buildtests "${branch}" "${linux_name}" "${c}" || continue
-
-			rm -f log logfull
 
 			test_sparse "${branch}" "${linux_name}" "${config}"
 			test_unused_symbols "${branch}" "${linux_name}" "${config}"
@@ -535,11 +521,11 @@ test_builds()
 
 testbranch()
 {
-	branch="$1"
+	local branch="$1"
 
-	if ! git archive --remote="${REMOTE}" --format=tar "$branch" > "${TMPNAME}.tar" 2> "${TMPNAME}.log"; then
-		report_setup_failure "${branch}" "git archive" "${TMPNAME}.log"
-		rm -f "${TMPNAME}.tar" "${TMPNAME}.log"
+	if ! git archive --remote="${REMOTE}" --format=tar "$branch" > "${TMPNAME}.tar" 2> "${LOG}"; then
+		report_setup_failure "${branch}" "git archive" "${LOG}"
+		rm -f "${TMPNAME}.tar"
 		return
 	fi
 
@@ -601,7 +587,7 @@ testbranch()
 			fi
 		done
 	)
-	rm -rf "${TMPNAME}" "${TMPNAME}.tar" "${TMPNAME}.log"
+	rm -rf "${TMPNAME}" "${TMPNAME}.tar"
 }
 
 check_external
@@ -609,10 +595,9 @@ check_external
 "${MAIL_AGGREGATOR}" "${DB}" create
 
 # update linux next for checkpatch/net-next
-if ! git --git-dir=linux-next/.git/ --work-tree=linux-next remote update --prune &> "${TMPNAME}.log"; then
-	report_setup_failure "linux-next" "remote update" "${TMPNAME}.log"
+if ! git --git-dir=linux-next/.git/ --work-tree=linux-next remote update --prune &> "${LOG}"; then
+	report_setup_failure "linux-next" "remote update" "${LOG}"
 fi
-rm -f "${TMPNAME}.log"
 git --git-dir=linux-next/.git/ --work-tree=linux-next reset --hard origin/master
 
 for branch in $TESTBRANCHES; do
