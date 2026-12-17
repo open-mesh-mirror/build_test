@@ -46,7 +46,7 @@ export LANG=C.UTF-8
 
 check_external()
 {
-	if [ ! -x "${CHECKPATCH}" -o ! -x "${KERNELDOC}" ]; then
+	if [ ! -x "${CHECKPATCH}" ] || [ ! -x "${KERNELDOC}" ]; then
 		echo "Required tool checkpatch and kernel-doc missing:"
 		echo "    git clone --depth=1 --filter=tree:0 --no-tags --single-branch git://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git linux-next"
 		echo "    git --git-dir=linux-next/.git/ remote add -t main --no-tags net-next https://git.kernel.org/pub/scm/linux/kernel/git/netdev/net-next.git"
@@ -190,7 +190,7 @@ test_checkpatch()
 			continue
 		fi
 
-		if [ "${fname}" = "log.h" -o "${fname}" = "multicast_forw.c" ]; then
+		if [ "${fname}" = "log.h" ] || [ "${fname}" = "multicast_forw.c" ]; then
 			cp_extra_params="${cp_extra_params} --ignore MACRO_ARG_REUSE --ignore C_LOG_NO_NEWLINE"
 		fi
 
@@ -227,7 +227,7 @@ test_brackets()
 
 	for i in "${path}"/*.c "${path}"/*.h include/uapi/linux/*; do
 		fname=$(basename "$i")
-		if [ "$fname" != "compat.c" -a "$fname" != "compat.h" -a "$fname" != "trace.h" ]; then
+		if [ "$fname" != "compat.c" ] && [ "$fname" != "compat.h" ] && [ "$fname" != "trace.h" ]; then
 			rm -f log logfull
 			"${BRACKET}" "$i" &> logfull
 
