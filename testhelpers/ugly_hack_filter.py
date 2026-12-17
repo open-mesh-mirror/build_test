@@ -16,7 +16,7 @@ def fix_file(f):
                 accept = True
             elif 'UGLY_HACK_OLD' in l:
                 accept = False
-            elif 'UGLY_HACK_STOP':
+            elif 'UGLY_HACK_STOP' in l:
                 accept = True
 
             continue
