@@ -4,3 +4,7 @@
 /linux-next
 /tmp.*
 /config-warnings.txt
+/coccinelle
+/smatch
+/sparse
+/target
