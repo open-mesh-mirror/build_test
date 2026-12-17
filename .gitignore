@@ -3,3 +3,4 @@
 /linux-build
 /linux-next
 /tmp.*
+/config-warnings.txt
