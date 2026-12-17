@@ -28,9 +28,7 @@ BRACKET="$(pwd)/testhelpers/bracket_align.py"
 LINUXNEXT="$(pwd)/linux-next"
 CHECKPATCH="${LINUXNEXT}/scripts/checkpatch.pl"
 KERNELDOC="${LINUXNEXT}/scripts/kernel-doc"
-UNUSED_SYMBOLS="$(pwd)/testhelpers/find_unused_symbols.sh"
-WRONG_NAMESPACE="$(pwd)/testhelpers/find_wrong_namespace.sh"
-MISSING_KERNELDOC_SYMBOLS="$(pwd)/testhelpers/find_missing_kerneldoc_symbols.sh"
+CHECK_SYMBOLS="$(pwd)/testhelpers/check_symbols.py"
 IWYU_KERNEL_MAPPINGS="$(pwd)/testhelpers/kernel_mappings.iwyu"
 FIX_INCLUDE_SORT="$(pwd)/testhelpers/fix_includes_sort.py"
 UGLY_HACK_FILTER="$(pwd)/testhelpers/ugly_hack_filter.py"
@@ -282,7 +280,7 @@ test_unused_symbols()
 	linux_name="$2"
 	config="$3"
 
-	"${UNUSED_SYMBOLS}" &> log
+	"${CHECK_SYMBOLS}" unused &> log
 	if [ -s "log" ]; then
 		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "unused_symbols ${linux_name} $(simplify_config_string "${config}")" log log
 	fi
@@ -294,7 +292,7 @@ test_wrong_namespace()
 	linux_name="$2"
 	config="$3"
 
-	"${WRONG_NAMESPACE}" &> log
+	"${CHECK_SYMBOLS}" namespace &> log
 	if [ -s "log" ]; then
 		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "wrong namespace symbols ${linux_name} $(simplify_config_string "${config}")" log log
 	fi
@@ -309,7 +307,7 @@ test_missing_kerneldoc_symbols()
 	path="$(source_path)"
 
 
-	"${MISSING_KERNELDOC_SYMBOLS}" $("${KERNELDOC}" -rst "${path}"/*.{c,h} include/uapi/linux/* 2>/dev/null|grep '^\.\. c:function::'|sed -e 's/[^(]* \([A-Za-z_][A-Za-z0-9_]*\) (.*/\1/') &> log
+	"${CHECK_SYMBOLS}" kerneldoc $("${KERNELDOC}" -rst "${path}"/*.{c,h} include/uapi/linux/* 2>/dev/null|grep '^\.\. c:function::'|sed -e 's/[^(]* \([A-Za-z_][A-Za-z0-9_]*\) (.*/\1/') &> log
 	if [ -s "log" ]; then
 		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "missing kerneldoc for non-static symbols ${linux_name} $(simplify_config_string "${config}")" log log
 	fi
