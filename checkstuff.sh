@@ -328,7 +328,7 @@ test_main_include()
 
 	spath="$(source_path)"
 	for i in $(ls -1 "${spath}"|grep -v -e '^main.h$' -e '^types.h$' -e '^version.h$' -e '^version.c$' -e '^trace.c$'|grep -e '\.c$' -e '\.h$'); do
-		grep -L '#[[:space:]]*include[[:space:]]*"main.h"' net/batman-adv/"$i"
+		grep -L '#[[:space:]]*include[[:space:]]*"main.h"' "${spath}/$i"
 	done|sed 's/^/missing include for "main.h" in /' > log
 	if [ -s "log" ]; then
 		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "main.h include missing" log log
