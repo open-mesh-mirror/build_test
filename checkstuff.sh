@@ -435,34 +435,15 @@ test_compare_net_next()
 	compare_upstream_report "${branch}" "${upstream_name}"
 }
 
-test_check_batadv_net()
+test_check_ugly_hack()
 {
-	branch="$1"
+	local branch="$1"
+	local upstream_name="$2"
 
 	rm -rf "${TMPNAME}"
 	mkdir "${TMPNAME}"
 
-	upstream_rev="batadv/batadv/net"
-	upstream_name="batadv/net"
-
-	git -C "linux-next/.git/" grep 'UGLY_HACK' "${upstream_rev}" > "${TMPNAME}"/log
-
-	if [ -s "${TMPNAME}/log" ]; then
-		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "UGLY_HACK in ${upstream_name}" "${TMPNAME}"/log "${TMPNAME}"/log
-	fi
-}
-
-test_check_batadv_net_next()
-{
-	branch="$1"
-
-	rm -rf "${TMPNAME}"
-	mkdir "${TMPNAME}"
-
-	upstream_rev="batadv/batadv/net-next"
-	upstream_name="batadv/net-next"
-
-	git -C "linux-next/.git/" grep 'UGLY_HACK' "${upstream_rev}" > "${TMPNAME}"/log
+	git -C "linux-next/.git/" grep 'UGLY_HACK' "batadv/${upstream_name}" > "${TMPNAME}"/log
 
 	if [ -s "${TMPNAME}/log" ]; then
 		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "UGLY_HACK in ${upstream_name}" "${TMPNAME}"/log "${TMPNAME}"/log
@@ -571,12 +552,12 @@ testbranch()
 		# external repo tests
 		if [ "$branch" == "${SUBMIT_NET_NEXT_BRANCH}" ]; then
 			test_compare_net_next "${branch}"
-			test_check_batadv_net_next "${branch}"
+			test_check_ugly_hack "${branch}" "batadv/net-next"
 		fi
 
 		if [ "$branch" == "${SUBMIT_NET_BRANCH}" ]; then
 			test_compare_net "${branch}"
-			test_check_batadv_net "${branch}"
+			test_check_ugly_hack "${branch}" "batadv/net"
 		fi
 
 		if [ "$branch" != "${SUBMIT_NET_BRANCH}" ]; then
