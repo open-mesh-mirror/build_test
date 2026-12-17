@@ -472,7 +472,13 @@ test_headers()
 	branch="$1"
 
 	rm -rf "${TMPNAME}"
-	git clone -b "$branch" "${REMOTE}" "${TMPNAME}"
+	if ! git clone -b "$branch" "${REMOTE}" "${TMPNAME}" 2> "${TMPNAME}.log"; then
+		report_setup_failure "${branch}" "git clone for headers" "${TMPNAME}.log"
+		rm -rf "${TMPNAME}" "${TMPNAME}.log"
+		return
+	fi
+	rm -f "${TMPNAME}.log"
+
 	(
 		cd "${TMPNAME}" || exit
 		spath="$(source_path)"
