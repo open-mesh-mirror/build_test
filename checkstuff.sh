@@ -32,6 +32,7 @@ CHECK_SYMBOLS="$(pwd)/testhelpers/check_symbols.py"
 IWYU_KERNEL_MAPPINGS="$(pwd)/testhelpers/kernel_mappings.iwyu"
 FIX_INCLUDE_SORT="$(pwd)/testhelpers/fix_includes_sort.py"
 UGLY_HACK_FILTER="$(pwd)/testhelpers/ugly_hack_filter.py"
+SUPPRESSIONS="$(pwd)/suppressions"
 
 MAIL_AGGREGATOR="$(pwd)/testhelpers/mail_aggregator.py"
 DB="$(pwd)/error.db"
@@ -96,6 +97,11 @@ report_setup_failure()
 	"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "setup failed: ${step}" "${logfile}" "${logfile}"
 }
 
+filter_suppressed()
+{
+	grep -v -f <(sed -e '/^#/d' -e '/^$/d' "${SUPPRESSIONS}/$1")
+}
+
 source_path()
 {
 	if [ -d "net/batman-adv" ]; then
@@ -112,17 +118,7 @@ test_coccicheck()
 
 	rm -f log
 	make -s -C "${LINUXNEXT}" DEBUG_FILE=/dev/zero coccicheck MODE=report KBUILD_EXTMOD="$(pwd)/${path}" | \
-		grep -v -e 'Please check for false positives in the output before submitting a patch.' \
-			-e 'When using "patch" mode, carefully review the patch before submitting it.' \
-			-e 'ERROR: next_gw is NULL but dereferenced.' \
-			-e 'tp_meter.c.*ERROR: reference preceded by free on line' \
-			-e 'bridge_loop_avoidance.c.*: WARNING: atomic_dec_and_test variation before object free at line' \
-			-e 'scripts/coccinelle/api/kmalloc_objs.cocci as it does not match mode' \
-			-e 'scripts/coccinelle/api/devm_kmalloc_objs.cocci as it does not match mode' \
-			-e '^$' \
-			-e "recipe for target 'coccicheck' failed" \
-			-e 'coccicheck failed' \
-		> log
+		filter_suppressed coccicheck > log
 	if [ -s "log" ]; then
 		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "coccicheck" log log
 	fi
@@ -261,13 +257,8 @@ test_sparse()
 	linux_name="$2"
 	config="$3"
 
-	# hard-interface.c:.* delete is required for a warning caused by the compat.h hack for get_link_net
 	(EXTRA_CFLAGS="$extra_flags" "${MAKE}" CHECK="${SPARSE} -Wsparse-all -Wno-declaration-after-statement -Wno-flexible-array-sizeof -Wno-flexible-array-nested -Wno-transparent-union -Wnopointer-arith -Wno-ptr-subtraction-blows -Wno-constexpr-not-const -Wno-flexible-array-array  $extra_flags" $config C=1 KERNELPATH="${LINUX_HEADERS}/${linux_name}" 3>&2 2>&1 1>&3 \
-			|grep -v "No such file: c" \
-			|grep -v 'trace.h:' \
-			|grep -v 'include/uapi/linux/perf_event.h:.*: warning: cast truncates bits from constant value (8000000000000000 becomes 0)' \
-			|grep -v "warning: unknown attribute '__copy__'" \
-			|grep -v 'note: in included file.*include/trace/' \
+			|filter_suppressed sparse \
 			|tee log) &> logfull
 	if [ -s "log" ]; then
 		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "sparse ${linux_name} $(simplify_config_string "${config}")" log logfull
@@ -324,12 +315,8 @@ test_smatch()
 		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "smatch build failed ${linux_name} $(simplify_config_string "${config}")" logfull logfull
 	fi
 
-	# installed filters:
-	#
 	path="$(build_path)"
-	cat "${path}"/*.smatch \
-		|grep -v "batadv_recv_frag_packet() warn: variable dereferenced before check 'skb'" \
-		> log
+	cat "${path}"/*.smatch | filter_suppressed smatch > log
 	if [ -s "log" ]; then
 		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "smatch ${linux_name} $config" log log
 	fi

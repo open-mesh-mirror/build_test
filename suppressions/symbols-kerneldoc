@@ -1,0 +1,10 @@
+# Known batadv symbols without kernel-doc. One symbol per line.
+batadv_broadcast_addr
+batadv_event_workqueue
+batadv_hardif_list
+batadv_hardif_generation
+batadv_hard_if_notifier
+batadv_link_ops
+batadv_netlink_family
+batadv_routing_algo
+batadv_version_name

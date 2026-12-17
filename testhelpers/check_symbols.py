@@ -4,6 +4,8 @@
 unused     symbols which are defined but not used by any other object
 namespace  symbols without batadv_ or __batadv_ prefix
 kerneldoc  batadv symbols which are not in the list of documented symbols
+
+Known symbols are listed in suppressions/symbols-<check>.
 """
 
 import argparse
@@ -11,52 +13,16 @@ import os
 import subprocess
 import sys
 
-IGNORE = {
-    'unused': {
-        'cleanup_module',
-        'init_module',
-        'batadv_send_skb_prepare_unicast_4addr',
-        'batadv_send_skb_packet',
-        'batadv_gw_node_get',
-        'batadv_get_real_netdev',
-        'batadv_is_cfg80211_hardif',
-        'batadv_forw_packet_is_rebroadcast',
-        '__tracepoint_batadv_dbg',
-        '__probestub_batadv_dbg',
-        '__SCK__tp_func_batadv_dbg',
-        '__SCT__tp_func_batadv_dbg',
-        '__traceiter_batadv_dbg',
-        'batadv_tt_global_entry_put',
-        'batadv_tt_global_entry_release',
-        'batadv_send_skb_unicast',
-        'batadv_tt_global_hash_count',
-        'batadv_tt_global_hash_find',
-        '__batadv_br_ip_list_check',
-        '__batadv_get_real_netdev',
-        'batadv_hardif_get_wifi_flags',
-    },
-    'namespace': {
-        '__tracepoint_batadv_dbg',
-        '__probestub_batadv_dbg',
-        '__SCK__tp_func_batadv_dbg',
-        '__SCT__tp_func_batadv_dbg',
-        '__traceiter_batadv_dbg',
-        'cleanup_module',
-        'init_module',
-        '__batadv_br_ip_list_check',
-    },
-    'kerneldoc': {
-        'batadv_broadcast_addr',
-        'batadv_event_workqueue',
-        'batadv_hardif_list',
-        'batadv_hardif_generation',
-        'batadv_hard_if_notifier',
-        'batadv_link_ops',
-        'batadv_netlink_family',
-        'batadv_routing_algo',
-        'batadv_version_name',
-    },
-}
+SUPPRESSIONS = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            '..', 'suppressions')
+CHECKS = ('kerneldoc', 'namespace', 'unused')
+
+
+def read_suppressions(check):
+    fname = os.path.join(SUPPRESSIONS, f'symbols-{check}')
+    with open(fname) as f:
+        return {line.strip() for line in f
+                if line.strip() and not line.startswith('#')}
 
 
 def build_path():
@@ -86,7 +52,7 @@ def nm_symbols(objs, flag):
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('check', choices=sorted(IGNORE))
+    parser.add_argument('check', choices=CHECKS)
     parser.add_argument('documented', nargs='*',
                         help='documented symbols (kerneldoc only)')
     args = parser.parse_args()
@@ -106,7 +72,7 @@ def main():
         found = {s for s in defined if s.startswith('batadv')}
         found -= set(args.documented)
 
-    found -= IGNORE[args.check]
+    found -= read_suppressions(args.check)
 
     for symbol in sorted(found):
         print(symbol)

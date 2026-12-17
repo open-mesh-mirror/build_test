@@ -1,0 +1,6 @@
+# Known sparse output. One grep basic regular expression per line.
+No such file: c
+trace.h:
+include/uapi/linux/perf_event.h:.*: warning: cast truncates bits from constant value (8000000000000000 becomes 0)
+warning: unknown attribute '__copy__'
+note: in included file.*include/trace/
