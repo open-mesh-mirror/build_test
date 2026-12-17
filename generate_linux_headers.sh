@@ -230,13 +230,38 @@ prepare_smatch()
 	CFLAGS="-march=native -O3" make -C "${outpath}"
 }
 
+# sort kernel versions, -rcX before the release
+sort_versions()
+{
+	sed 's/-rc/~rc/' | sort -V | sed 's/~rc/-rc/'
+}
+
+# Print the patch directory for a version: its own one, otherwise the one of
+# the closest older version
+patch_dir()
+{
+	version="$1"
+	patchdir=""
+
+	for dir in $( (cd patches/linux && printf '%s\n' *; echo "${version}") | sort_versions | uniq); do
+		[ -d "patches/linux/${dir}" ] && patchdir="${dir}"
+		[ "${dir}" = "${version}" ] && break
+	done
+
+	echo "${patchdir}"
+}
+
 prepare_linux_headers()
 {
 	mkdir -p linux-build/linux/
 	for version in ${LINUX_VERSIONS}; do
 		outpath="linux-build/linux/${version}/"
 		git archive --remote="${LINUX_REPOSITORY}" --format tar --prefix="${outpath}" "${version}"|tar x
-		[ ! -d "patches/linux/${version}" ] || git apply --directory="${outpath}" "patches/linux/${version}/"*.patch
+		patchdir="$(patch_dir "${version}")"
+		if [ -n "${patchdir}" ]; then
+			[ "${patchdir}" = "${version}" ] || echo "Using patches of ${patchdir} for ${version}"
+			git apply --directory="${outpath}" "patches/linux/${patchdir}/"*.patch
+		fi
 
 		(
 			set -e
