@@ -36,7 +36,7 @@ UGLY_HACK_FILTER="$(pwd)/testhelpers/ugly_hack_filter.py"
 SUPPRESSIONS="$(pwd)/suppressions"
 
 MAIL_AGGREGATOR="$(pwd)/testhelpers/mail_aggregator.py"
-DB="$(pwd)/error.db"
+DB="${WORKDIR}/error.db"
 LINUX_HEADERS="$(pwd)/linux-build/linux"
 GENERATE_CONFIG="$(pwd)/testhelpers/generate_config_params.py"
 GENERATE_LINUX_VERSIONS="$(pwd)/testhelpers/generate_linux_versions.py"
@@ -594,11 +594,19 @@ check_external
 
 "${MAIL_AGGREGATOR}" "${DB}" create
 
-# update linux next for checkpatch/net-next
-if ! git --git-dir=linux-next/.git/ --work-tree=linux-next remote update --prune &> "${LOG}"; then
-	report_setup_failure "linux-next" "remote update" "${LOG}"
+# Other runs may use linux-next at the same time. Only update it when no
+# other run holds the lock. The shared lock keeps it unchanged until this run
+# is finished.
+exec {linux_next_lock}< "${LINUXNEXT}"
+if flock -n -x "${linux_next_lock}"; then
+	if ! git --git-dir=linux-next/.git/ --work-tree=linux-next remote update --prune &> "${LOG}"; then
+		report_setup_failure "linux-next" "remote update" "${LOG}"
+	fi
+	git --git-dir=linux-next/.git/ --work-tree=linux-next reset --hard origin/master
+else
+	echo "linux-next is used by another run, it is not updated"
 fi
-git --git-dir=linux-next/.git/ --work-tree=linux-next reset --hard origin/master
+flock -s "${linux_next_lock}"
 
 for branch in $TESTBRANCHES; do
 	testbranch $branch
