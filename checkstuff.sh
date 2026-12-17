@@ -41,6 +41,19 @@ GENERATE_CONFIG="$(pwd)/testhelpers/generate_config_params.py"
 GENERATE_LINUX_VERSIONS="$(pwd)/testhelpers/generate_linux_versions.py"
 
 MAKE="/usr/bin/make"
+
+# Only valid for the current linux-build image, generate_linux_headers.sh
+# clears it.
+CCACHE_DIR="$(pwd)/ccache"
+# Since linux 6.13, external modules are compiled from their own directory.
+# With paths relative to base_dir, the random TMPNAME then still gives hits
+# in later runs. The directory is also part of the debug info, don't hash it.
+CCACHE_BASEDIR="$(pwd)"
+CCACHE_NOHASHDIR=1
+# avoids the extra preprocessor run on a cache miss
+CCACHE_DEPEND=1
+export CCACHE_DIR CCACHE_BASEDIR CCACHE_NOHASHDIR CCACHE_DEPEND
+
 extra_flags='-Werror -D__CHECK_ENDIAN__ -DDEBUG'
 export LANG=C.UTF-8
 
@@ -71,6 +84,11 @@ check_external()
 	if [ ! -x "${SMATCH}" ]; then
 		echo "Required tool smatch missing:"
 		echo "    Please remove and rebuild linux-build.img"
+		exit 1
+	fi
+
+	if ! command -v ccache > /dev/null; then
+		echo "Required tool ccache missing"
 		exit 1
 	fi
 }
@@ -244,7 +262,7 @@ test_sparse()
 	linux_name="$2"
 	config="$3"
 
-	(EXTRA_CFLAGS="$extra_flags" "${MAKE}" CHECK="${SPARSE} -Wsparse-all -Wno-declaration-after-statement -Wno-flexible-array-sizeof -Wno-flexible-array-nested -Wno-transparent-union -Wnopointer-arith -Wno-ptr-subtraction-blows -Wno-constexpr-not-const -Wno-flexible-array-array  $extra_flags" $config C=1 KERNELPATH="${LINUX_HEADERS}/${linux_name}" 3>&2 2>&1 1>&3 \
+	(EXTRA_CFLAGS="$extra_flags" "${MAKE}" CHECK="${SPARSE} -Wsparse-all -Wno-declaration-after-statement -Wno-flexible-array-sizeof -Wno-flexible-array-nested -Wno-transparent-union -Wnopointer-arith -Wno-ptr-subtraction-blows -Wno-constexpr-not-const -Wno-flexible-array-array  $extra_flags" CC="ccache gcc" $config C=1 KERNELPATH="${LINUX_HEADERS}/${linux_name}" 3>&2 2>&1 1>&3 \
 			|filter_suppressed sparse \
 			|tee log) &> logfull
 	if [ -s "log" ]; then
@@ -298,7 +316,7 @@ test_smatch()
 	config="$3"
 
 	# --succeed: a smatch error must not stop make before all files are checked
-	if ! EXTRA_CFLAGS="$extra_flags" "${MAKE}" CHECK="${SMATCH} -p=kernel --two-passes --file-output --succeed $extra_flags" $config C=1 KERNELPATH="${LINUX_HEADERS}/${linux_name}" -j"${JOBS}" > /dev/null 2> logfull; then
+	if ! EXTRA_CFLAGS="$extra_flags" "${MAKE}" CHECK="${SMATCH} -p=kernel --two-passes --file-output --succeed $extra_flags" CC="ccache gcc" $config C=1 KERNELPATH="${LINUX_HEADERS}/${linux_name}" -j"${JOBS}" > /dev/null 2> logfull; then
 		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "smatch build failed ${linux_name} $(simplify_config_string "${config}")" logfull logfull
 	fi
 

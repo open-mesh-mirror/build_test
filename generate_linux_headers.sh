@@ -283,6 +283,8 @@ prepare_linux_headers()
 }
 
 rm -f linux-build.img "${CONFIG_WARNINGS}"
+# the ccache of checkstuff.sh only matches the old kernel headers
+rm -rf ccache
 rm -rf linux-build
 mkdir -p linux-build/
 
