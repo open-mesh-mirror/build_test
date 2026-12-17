@@ -626,11 +626,15 @@ testbranch()
 
 check_external
 
+"${MAIL_AGGREGATOR}" "${DB}" create
+
 # update linux next for checkpatch/net-next
-git --git-dir=linux-next/.git/ --work-tree=linux-next remote update --prune
+if ! git --git-dir=linux-next/.git/ --work-tree=linux-next remote update --prune &> "${TMPNAME}.log"; then
+	report_setup_failure "linux-next" "remote update" "${TMPNAME}.log"
+fi
+rm -f "${TMPNAME}.log"
 git --git-dir=linux-next/.git/ --work-tree=linux-next reset --hard origin/master
 
-"${MAIL_AGGREGATOR}" "${DB}" create
 for branch in $TESTBRANCHES; do
 	testbranch $branch
 done
