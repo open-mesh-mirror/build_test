@@ -432,6 +432,7 @@ test_check_batadv_net()
 	mkdir "${TMPNAME}"
 
 	upstream_rev="batadv/batadv/net"
+	upstream_name="batadv/net"
 
 	git -C "linux-next/.git/" grep 'UGLY_HACK' "${upstream_rev}" > "${TMPNAME}"/log
 
@@ -448,6 +449,7 @@ test_check_batadv_net_next()
 	mkdir "${TMPNAME}"
 
 	upstream_rev="batadv/batadv/net-next"
+	upstream_name="batadv/net-next"
 
 	git -C "linux-next/.git/" grep 'UGLY_HACK' "${upstream_rev}" > "${TMPNAME}"/log
 
