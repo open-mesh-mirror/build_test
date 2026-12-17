@@ -123,6 +123,18 @@ report()
 	fi
 }
 
+# Kernels before 6.13 print absolute paths for the files of external modules.
+# Strip the directory of the build job, so equal findings give equal logs in
+# all jobs.
+strip_build_dir()
+{
+	DIR="$(pwd)/" awk '{
+		while ((i = index($0, ENVIRON["DIR"])) > 0)
+			$0 = substr($0, 1, i - 1) substr($0, i + length(ENVIRON["DIR"]))
+		print
+	}'
+}
+
 source_path()
 {
 	if [ -d "net/batman-adv" ]; then
@@ -265,6 +277,7 @@ test_sparse()
 	local config="$3"
 
 	(EXTRA_CFLAGS="$extra_flags" "${MAKE}" CHECK="${SPARSE} -Wsparse-all -Wno-declaration-after-statement -Wno-flexible-array-sizeof -Wno-flexible-array-nested -Wno-transparent-union -Wnopointer-arith -Wno-ptr-subtraction-blows -Wno-constexpr-not-const -Wno-flexible-array-array  $extra_flags" CC="ccache gcc" $config C=1 KERNELPATH="${LINUX_HEADERS}/${linux_name}" 3>&2 2>&1 1>&3 \
+			|strip_build_dir \
 			|filter_suppressed sparse \
 			|tee "${LOG}") &> "${LOGFULL}"
 	report "${branch}" "sparse ${linux_name} $(simplify_config_string "${config}")" "${LOG}" "${LOGFULL}"
@@ -318,7 +331,7 @@ test_smatch()
 	fi
 
 	path="$(build_path)"
-	cat "${path}"/*.smatch | filter_suppressed smatch > "${LOG}"
+	cat "${path}"/*.smatch | strip_build_dir | filter_suppressed smatch > "${LOG}"
 	report "${branch}" "smatch ${linux_name} $config" "${LOG}"
 }
 
@@ -486,6 +499,40 @@ test_headers()
 	rm -rf "${TMPNAME}"
 }
 
+# build_job BRANCH LINUX_NAME CONFIG DIR
+#
+# Run the build tests for one linux version and config in DIR. The make calls
+# are serial, so the order of the warnings stays the same. Several jobs run in
+# parallel instead.
+build_job()
+{
+	local branch="$1"
+	local linux_name="$2"
+	local config="$3"
+	local dir="$4"
+	local LOG="${dir}.log"
+	local LOGFULL="${dir}.logfull"
+
+	mkdir "${dir}"
+	tar -xf "${TMPNAME}.tar" -C "${dir}"
+	cd "${dir}" || return
+
+	test_sparse "${branch}" "${linux_name}" "${config}"
+	test_unused_symbols "${branch}" "${linux_name}" "${config}"
+	test_wrong_namespace "${branch}" "${linux_name}" "${config}"
+
+	if [ "$branch" != "${SUBMIT_NET_BRANCH}" ]; then
+		test_missing_kerneldoc_symbols "${branch}" "${linux_name}" "${config}"
+	fi
+
+	if [ "${LINUX_DEFAULT_VERSION}" = "${linux_name}" ]; then
+		"${MAKE}" $config KERNELPATH="${LINUX_HEADERS}/${linux_name}" clean > /dev/null
+		test_smatch "${branch}" "${linux_name}" "${config}"
+	fi
+
+	rm -rf "${dir}" "${LOG}" "${LOGFULL}"
+}
+
 test_builds()
 {
 	local branch="$1"
@@ -493,6 +540,7 @@ test_builds()
 	local c
 	local config
 	local linux_name
+	local job=0
 
 	linux_test_versions="$("${GENERATE_LINUX_VERSIONS}" "${LINUX_VERSIONS_PER_RUN}" ${LINUX_VERSIONS})"
 	for c in `"${GENERATE_CONFIG}" "${CONFIGS_PER_RUN}" BLA DAT DEBUG TRACING MCAST BATMAN_V`; do
@@ -501,22 +549,15 @@ test_builds()
 		for linux_name in ${linux_test_versions}; do
 			"${MAIL_AGGREGATOR}" "${DB}" add_buildtests "${branch}" "${linux_name}" "${c}" || continue
 
-			test_sparse "${branch}" "${linux_name}" "${config}"
-			test_unused_symbols "${branch}" "${linux_name}" "${config}"
-			test_wrong_namespace "${branch}" "${linux_name}" "${config}"
+			while [ "$(jobs -pr | wc -l)" -ge "${JOBS}" ]; do
+				wait -n
+			done
 
-			if [ "$branch" != "${SUBMIT_NET_BRANCH}" ]; then
-				test_missing_kerneldoc_symbols "${branch}" "${linux_name}" "${config}"
-			fi
-
-			"${MAKE}" $config KERNELPATH="${LINUX_HEADERS}/${linux_name}" -j"${JOBS}" clean
-
-			if [ "${LINUX_DEFAULT_VERSION}" = "${linux_name}" ]; then
-				test_smatch "${branch}" "${linux_name}" "${config}"
-				"${MAKE}" $config KERNELPATH="${LINUX_HEADERS}/${linux_name}" -j"${JOBS}" clean
-			fi
+			build_job "${branch}" "${linux_name}" "${config}" "${WORKDIR}/build-${job}" &
+			job=$((job + 1))
 		done
 	done
+	wait
 }
 
 testbranch()
@@ -571,11 +612,6 @@ testbranch()
 
 	(
 		# build tests
-		rm -rf "${TMPNAME}"
-		mkdir "${TMPNAME}"
-		tar -xf "${TMPNAME}.tar" -C "${TMPNAME}"
-		cd "${TMPNAME}" || exit 1
-
 		start_time="$(date +%s)"
 		end_time="$((${start_time} + ${MAX_BUILDTIME_PER_BRANCH}))"
 		for i in $(seq 1 "${BUILD_RUNS}"); do

@@ -14,7 +14,8 @@ SENDMAIL = '/usr/sbin/sendmail'
 
 
 def connect(dbfile):
-    return closing(sqlite3.connect(dbfile))
+    # the parallel build jobs of checkstuff.sh write at the same time
+    return closing(sqlite3.connect(dbfile, timeout=600))
 
 
 def read_log(fname):
