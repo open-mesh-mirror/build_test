@@ -350,51 +350,68 @@ test_main_include()
 	fi
 }
 
-test_compare_net()
+# Extract the files of a batadv branch to ${TMPNAME}/batadv and the same
+# files of upstream_rev in linux-next to ${TMPNAME}/upstream
+compare_upstream_extract()
 {
-	branch="$1"
+	local branch="$1"
+	local upstream_rev="$2"
 
 	rm -rf "${TMPNAME}"
 	mkdir "${TMPNAME}"
 
-	upstream_rev="net/main"
-	upstream_name="net"
-
 	git archive --remote="${REMOTE}" --format=tar --prefix="${TMPNAME}/batadv/" "$branch" -- net/batman-adv/ Documentation/networking/batman-adv.rst | tar x
-	git archive --remote="linux-next/.git/" --format=tar --prefix="${TMPNAME}/net/" "${upstream_rev}" -- net/batman-adv/ Documentation/networking/batman-adv.rst | tar x
+	git archive --remote="linux-next/.git/" --format=tar --prefix="${TMPNAME}/upstream/" "${upstream_rev}" -- net/batman-adv/ Documentation/networking/batman-adv.rst | tar x
 
 	# compare against stripped down MAINTAINERS when available
 	git archive --remote="${REMOTE}" --format=tar --prefix="${TMPNAME}/batadv/" "$branch" -- MAINTAINERS | tar x
-	git archive --remote="linux-next/.git/" --format=tar --prefix="${TMPNAME}/net/" "${upstream_rev}" -- MAINTAINERS | tar x
+	git archive --remote="linux-next/.git/" --format=tar --prefix="${TMPNAME}/upstream/" "${upstream_rev}" -- MAINTAINERS | tar x
 	if [ -r "${TMPNAME}/batadv/MAINTAINERS" ]; then
-		awk '/^BATMAN ADVANCED$/{f=1};/^$/{f=0};f' "${TMPNAME}/net/MAINTAINERS" > "${TMPNAME}/net/MAINTAINERS.2"
-		mv "${TMPNAME}/net/MAINTAINERS.2" "${TMPNAME}/net/MAINTAINERS"
+		awk '/^BATMAN ADVANCED$/{f=1};/^$/{f=0};f' "${TMPNAME}/upstream/MAINTAINERS" > "${TMPNAME}/upstream/MAINTAINERS.2"
+		mv "${TMPNAME}/upstream/MAINTAINERS.2" "${TMPNAME}/upstream/MAINTAINERS"
 	else
-		rm -f "${TMPNAME}/net/MAINTAINERS"
+		rm -f "${TMPNAME}/upstream/MAINTAINERS"
 	fi
-
-        # only allow YEAR.RELEASE version numbers and not YEAR.RELEASE.MINOR in net.git
-        sed -i 's/^#define BATADV_SOURCE_VERSION "\([0-9][0-9]*\)\.\([0-9][0-9]*\)\(\.[0-9][0-9]*\)*"/#define BATADV_SOURCE_VERSION "\1.\2"/' "${TMPNAME}/batadv/net/batman-adv/main.h"
 
 	# Filter out usage of compat hacks
 	"${UGLY_HACK_FILTER}" "${TMPNAME}/batadv/net/batman-adv/"*.c "${TMPNAME}/batadv/net/batman-adv/"*.h
 
 	# compare against batman_adv.h
 	git archive --remote="${REMOTE}" --format=tar --prefix="${TMPNAME}/batadv/" "$branch" -- include/uapi/linux/batman_adv.h include/uapi/linux/batadv_packet.h | tar x
-	git archive --remote="linux-next/.git/" --format=tar --prefix="${TMPNAME}/net/" "${upstream_rev}" -- include/uapi/linux/batman_adv.h include/uapi/linux/batadv_packet.h | tar x
+	git archive --remote="linux-next/.git/" --format=tar --prefix="${TMPNAME}/upstream/" "${upstream_rev}" -- include/uapi/linux/batman_adv.h include/uapi/linux/batadv_packet.h | tar x
+}
 
-	(cd "${TMPNAME}" && diff -ruN batadv net) | diffstat -w 71 -q -p1 > "${TMPNAME}"/log
+compare_upstream_report()
+{
+	local branch="$1"
+	local upstream_name="$2"
+
+	(cd "${TMPNAME}" && diff -ruN batadv upstream) | diffstat -w 71 -q -p1 > "${TMPNAME}"/log
 	if [ -s "${TMPNAME}/log" ]; then
 		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "difference between ${upstream_name} and batadv ${branch}" "${TMPNAME}"/log "${TMPNAME}"/log
 	fi
 }
 
+test_compare_net()
+{
+	local branch="$1"
+
+	compare_upstream_extract "${branch}" "net/main"
+
+	# only allow YEAR.RELEASE version numbers and not YEAR.RELEASE.MINOR in net.git
+	sed -i 's/^#define BATADV_SOURCE_VERSION "\([0-9][0-9]*\)\.\([0-9][0-9]*\)\(\.[0-9][0-9]*\)*"/#define BATADV_SOURCE_VERSION "\1.\2"/' "${TMPNAME}/batadv/net/batman-adv/main.h"
+
+	compare_upstream_report "${branch}" "net"
+}
+
 test_compare_net_next()
 {
-	branch="$1"
-
-	rm -rf "${TMPNAME}"
-	mkdir "${TMPNAME}"
+	local branch="$1"
+	local netnext_rev
+	local net_rev
+	local netmerge_base
+	local upstream_rev
+	local upstream_name
 
 	netnext_rev="$(git -C "linux-next" rev-parse net-next/main)"
 	net_rev="$(git -C "linux-next" rev-parse net/main)"
@@ -409,34 +426,13 @@ test_compare_net_next()
 		upstream_name="net-next"
 	fi
 
-	git archive --remote="${REMOTE}" --format=tar --prefix="${TMPNAME}/batadv/" "$branch" -- net/batman-adv/ Documentation/networking/batman-adv.rst | tar x
-	git archive --remote="linux-next/.git/" --format=tar --prefix="${TMPNAME}/netnext/" "${upstream_rev}" -- net/batman-adv/ Documentation/networking/batman-adv.rst | tar x
-
-	# compare against stripped down MAINTAINERS when available
-	git archive --remote="${REMOTE}" --format=tar --prefix="${TMPNAME}/batadv/" "$branch" -- MAINTAINERS | tar x
-	git archive --remote="linux-next/.git/" --format=tar --prefix="${TMPNAME}/netnext/" "${upstream_rev}" -- MAINTAINERS | tar x
-	if [ -r "${TMPNAME}/batadv/MAINTAINERS" ]; then
-		awk '/^BATMAN ADVANCED$/{f=1};/^$/{f=0};f' "${TMPNAME}/netnext/MAINTAINERS" > "${TMPNAME}/netnext/MAINTAINERS.2"
-		mv "${TMPNAME}/netnext/MAINTAINERS.2" "${TMPNAME}/netnext/MAINTAINERS"
-	else
-		rm -f "${TMPNAME}/netnext/MAINTAINERS"
-	fi
+	compare_upstream_extract "${branch}" "${upstream_rev}"
 
 	# drop version number for now
-	sed -i 's/^#define BATADV_SOURCE_VERSION "[^"]*"/#define BATADV_SOURCE_VERSION ""/' "${TMPNAME}/netnext/net/batman-adv/main.h"
+	sed -i 's/^#define BATADV_SOURCE_VERSION "[^"]*"/#define BATADV_SOURCE_VERSION ""/' "${TMPNAME}/upstream/net/batman-adv/main.h"
 	sed -i 's/^#define BATADV_SOURCE_VERSION "[^"]*"/#define BATADV_SOURCE_VERSION ""/' "${TMPNAME}/batadv/net/batman-adv/main.h"
 
-	# Filter out usage of compat hacks
-	"${UGLY_HACK_FILTER}" "${TMPNAME}/batadv/net/batman-adv/"*.c "${TMPNAME}/batadv/net/batman-adv/"*.h
-
-	# compare against batman_adv.h
-	git archive --remote="${REMOTE}" --format=tar --prefix="${TMPNAME}/batadv/" "$branch" -- include/uapi/linux/batman_adv.h include/uapi/linux/batadv_packet.h | tar x
-	git archive --remote="linux-next/.git/" --format=tar --prefix="${TMPNAME}/netnext/" "${upstream_rev}" -- include/uapi/linux/batman_adv.h include/uapi/linux/batadv_packet.h | tar x
-
-	(cd "${TMPNAME}" && diff -ruN batadv netnext) | diffstat -w 71 -q -p1 > "${TMPNAME}"/log
-	if [ -s "${TMPNAME}/log" ]; then
-		"${MAIL_AGGREGATOR}" "${DB}" add "${branch}" "difference between ${upstream_name} and batadv ${branch}" "${TMPNAME}"/log "${TMPNAME}"/log
-	fi
+	compare_upstream_report "${branch}" "${upstream_name}"
 }
 
 test_check_batadv_net()
