@@ -3,6 +3,7 @@ set -e
 
 LINUX_REPOSITORY=${LINUX_REPOSITORY:="git+ssh://git@git.open-mesh.org/batadv.git"}
 MAKE_AMD64=${MAKE_AMD64:=1}
+JOBS=${JOBS:=$(nproc)}
 CONFIG_WARNINGS="$(pwd)/config-warnings.txt"
 . linux-versions
 . testhelpers/linux_patches.sh
@@ -218,8 +219,8 @@ EOF
 	if [ "${LINUX_VERSION}" = "${LINUX_DEFAULT_VERSION}" ]; then
 		../../smatch/smatch_scripts/build_kernel_data.sh
 	else
-		make prepare
-		make modules
+		make -j"${JOBS}" prepare
+		make -j"${JOBS}" modules
 	fi
 }
 
@@ -247,7 +248,7 @@ prepare_sparse()
 	git -C "${outpath}" reset --hard 37156835e3d725b6d750f000be33ba3814bb2310
 	git -C "${outpath}" am ../../patches/sparse/0001-Disable-warning-directive-in-macro-s-argument-list-w.patch
 	git -C "${outpath}" am ../../patches/sparse/0002-Ignore-expression-using-sizeof-void.patch
-	CFLAGS="-march=native -O3" make -C "${outpath}"
+	CFLAGS="-march=native -O3" make -j"${JOBS}" -C "${outpath}"
 }
 
 prepare_smatch()
@@ -257,7 +258,7 @@ prepare_smatch()
 	git clone https://repo.or.cz/smatch.git/ "${outpath}"
 	git -C "${outpath}" reset --hard 5e13a0ee549b29edc4fd5b92579a49acf9194b63
 	git -C "${outpath}" am ../../patches/smatch/0001-smatch-disable-verbose-check_unused_ret.patch
-	CFLAGS="-march=native -O3" make -C "${outpath}"
+	CFLAGS="-march=native -O3" make -j"${JOBS}" -C "${outpath}"
 }
 
 prepare_linux_headers()
